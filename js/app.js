@@ -1,7 +1,7 @@
 import { CATEGORIAS, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
-import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes } from './logica.js';
-import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil } from './conta.js';
-import { SUPABASE_URL } from './config.js';
+import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml } from './logica.js';
+import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
+import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -22,15 +22,15 @@ const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // shortcut: carrega tudo de uma vez (cabe no teste, até algumas centenas de perfis e posts); com mais gente, paginar.
 const D = { pessoas: new Map(), posts: [], ofertas: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), pronto: false, sessaoLida: false };
 
-const pessoaDe = r => ({ id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
-  cat: r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano: r.plano, pro: r.plano === 'pro', basico: r.plano === 'basico',
-  foto: midiaSegura(r.foto_url), nota: 0, avaliacoes: 0 });
+const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
+  cat: r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
+  foto: midiaSegura(r.foto_url), whatsapp: whatsappDe(r.whatsapp) || null, nota: 0, avaliacoes: 0 }; };
 const pessoa = id => D.pessoas.get(id);
 const profs = () => [...D.pessoas.values()].filter(p => p.papel === 'profissional');
 
 async function recarregar() {
   const [pe, po, of, av, se, sa, me, ag] = await Promise.all([
-    sb.from('perfis').select('id,nome,bairro,papel,oficio,cat,a_partir,garantia_dias,foto_url,plano'),
+    lerPerfis(),
     sb.from('posts').select('id,autor,texto,tipo,midia_url,criado,curtidas(usuario),comentarios(id,autor,texto,criado)').order('criado', { ascending: false }),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
@@ -108,7 +108,7 @@ const midiaHtml = (p, w, cls = '') => p.tipo === 'video'
 // ---------- barra de baixo (ordem do Lovable da parceira, contador do Figma) ----------
 const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['agenda', 'Agenda', 'calendar-days'],
   ['publicar', 'Publicar', 'plus'], ['chat', 'Chat', 'message-circle'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', planos: 'perfil' };
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', planos: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
@@ -242,9 +242,9 @@ function buscar(txt) {
 }
 
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------
-function perfilTopo(p, { capa, botao, numeros, local, nota }) {
+function perfilTopo(p, { capa, botao, numeros, local, nota, fotoEditar }) {
   return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<button class="perfil-voltar" data-acao="voltar">Voltar</button></div>
-    <div class="perfil-corpo"><span class="perfil-foto">${retrato(p, 112)}</span>
+    <div class="perfil-corpo"><span class="perfil-foto">${retrato(p, 112)}${fotoEditar ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
       <h1>${esc(p.nome)} ${selo(p)}</h1>${p.oficio ? `<p class="perfil-oficio">${esc(p.oficio)}</p>` : ''}
       ${nota || ''}<p class="perfil-local">${local}</p>${botao}
       ${numeros ? `<dl class="numeros">${numeros.map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>` : ''}</div></section>`;
@@ -261,7 +261,8 @@ function telaProf(id) {
     capa: posts.find(x => x.midia),
     nota: `<p class="perfil-nota">${estrela(p)} <span>(${p.avaliacoes} avaliações)</span></p>`,
     local: `<span>${ic('map-pin')}Bairro ${esc(p.bairro)} · ${km ? virgula(km) + ' km' : 'perto de você'}</span>`,
-    botao: `<a class="btn btn-grande" href="#chat/${id}">${ic('message-circle')}Enviar mensagem</a>`,
+    botao: `<div class="perfil-botoes"><a class="btn btn-grande" href="#chat/${id}">${ic('message-circle')}Enviar mensagem</a>
+      ${p.whatsapp ? `<a class="btn btn-grande btn-claro" href="${esc(linkWhatsapp(p.whatsapp, OLA_WHATS))}" target="_blank" rel="noopener">${ic('phone')}Chamar no WhatsApp</a>` : ''}</div>`,
     numeros: [['Publicações', posts.length], ['Seguidores', D.seguindo.filter(s => s.seguido === id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === id).length], ['Avaliações', p.avaliacoes]],
   }) + `<p class="perfil-bio">${esc(p.oficio)} no bairro ${esc(p.bairro)}, em Uberlândia.${p.aPartir ? ` A partir de ${reais(p.aPartir)}${p.garantia ? `, com ${p.garantia >= 365 ? '1 ano' : p.garantia + ' dias'} de garantia` : ''}.` : ''}</p>
     <section class="bloco" aria-labelledby="t-port"><h2 id="t-port" class="bloco-titulo">${ic('briefcase')}Portfólio</h2>
@@ -273,6 +274,8 @@ function telaProf(id) {
       ${avs.length ? `<ul class="avaliacoes">${avs.map(a => { const n = pessoa(a.autor)?.nome || 'Cliente'; return `<li><span class="logo logo-roxo" style="--t:40px">${esc(iniciais(n))}</span><div><strong>${esc(n)}</strong> <span class="estrelas" role="img" aria-label="${a.nota} de 5 estrelas">${ic('star-cheia', 'estrela').repeat(a.nota)}</span>${a.texto ? `<p>${esc(a.texto)}</p>` : ''}</div></li>`; }).join('')}</ul>`
         : '<p class="vazio">Ainda sem avaliações. Só avalia quem fechou serviço pelo app.</p>'}</section>`;
 }
+
+const OLA_WHATS = 'Olá! Vi seu perfil no ServiçosJá.';
 
 // ---------- chat com texto, áudio, orçamento e pagamento ----------
 const conversaCom = id => D.msgs.filter(m => outroDe(m) === id);
@@ -318,7 +321,8 @@ function telaChat(id) {
   marcarLidas(id);
   return `<header class="cabeca cabeca-chat"><div class="cabeca-linha"><a class="cabeca-voltar" href="#chat" aria-label="Voltar para conversas">${ic('arrow-left')}</a>
       <a class="chat-quem" ${outro.papel === 'profissional' ? `href="#prof/${id}"` : ''}><span class="avatar-online">${retrato(outro, 40)}</span><span><strong>${esc(outro.nome)}</strong><small>${esc(outro.oficio)} · ${esc(outro.bairro)}</small></span></a>
-      <span class="chat-ics"><button class="cabeca-icbt" data-ligar aria-label="Ligar">${ic('phone')}</button></span></div></header>
+      <span class="chat-ics">${outro.whatsapp ? `<a class="cabeca-icbt" href="${esc(linkWhatsapp(outro.whatsapp, OLA_WHATS))}" target="_blank" rel="noopener" aria-label="Chamar no WhatsApp">${ic('phone')}</a>`
+        : `<button class="cabeca-icbt" data-ligar aria-label="Ligar">${ic('phone')}</button>`}</span></div></header>
     <div class="chat-corpo"><p class="chat-aviso">${ic('wallet')}${souPro ? 'Mande o orçamento aqui. O cliente paga pelo app e o serviço entra na agenda de vocês dois.' : 'O orçamento chega aqui na conversa e você paga pelo app, com Pix ou cartão.'}</p>
     <div class="mensagens" id="mensagens">${ms.length ? ms.map(m => m.tipo === 'orcamento' ? bolhaOrc(m, souPro)
       : m.tipo === 'audio' ? bolhaAudio(m)
@@ -458,8 +462,17 @@ function telaAgenda() {
       ${Array.from({ length: dias }, (_, i) => { const d = iso(i + 1), tem = D.agenda.some(a => a.data === d);
         return `<button class="cal-dia ${d === hojeISO() ? 'hoje' : ''}" data-dia="${d}" aria-pressed="${d === diaAgenda}" aria-label="dia ${i + 1}${tem ? ', com compromisso' : ''}">${i + 1}${tem ? '<span class="ponto" aria-hidden="true"></span>' : ''}</button>`; }).join('')}
     </div>
+    ${modo() === 'profissional' ? `<div class="orc-novo ag-novo"><button class="btn btn-claro" data-acao="ag-abrir" aria-expanded="${agAberta}">${ic('calendar-check')}Marcar serviço</button>
+      ${agAberta ? `<form id="form-agenda" class="form cartao"><p class="form-titulo">Serviço combinado fora do app</p>
+        <label>Cliente<input name="cliente_nome" required maxlength="80" autocomplete="off" placeholder="Nome de quem contratou"></label>
+        <label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: troca de chuveiro"></label>
+        <div class="linha-2"><label>Dia<input name="data" type="date" required value="${diaAgenda}"></label><label>Hora<input name="hora" type="time" required value="09:00"></label></div>
+        <label>Endereço<input name="endereco" required maxlength="200" placeholder="Rua, número e bairro"></label>
+        <label>Valor (R$)<input name="valor" type="number" min="0" step="0.01" required inputmode="decimal"></label>
+        <label>Observação<input name="nota" maxlength="500" placeholder="Opcional"></label>
+        <button class="btn" type="submit">Marcar na agenda</button></form>` : ''}</div>` : ''}
     <h2 class="titulo-secao">Compromissos de ${dataDeIso(diaAgenda).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })}</h2>
-    ${doDia.length ? doDia.map(a => { const contratei = a.cliente === U.id, com = pessoa(contratei ? a.profissional : a.cliente)?.nome || 'Alguém';
+    ${doDia.length ? doDia.map(a => { const contratei = a.cliente === U.id, com = a.cliente_nome || pessoa(contratei ? a.profissional : a.cliente)?.nome || 'Alguém';
       return `<article class="compromisso"><div class="comp-topo"><span class="comp-hora">${ic('clock')}${esc(a.hora.slice(0, 5))}</span>
         <span class="comp-acoes"><button class="comp-apagar" data-apagar="${esc(a.id)}" aria-label="Desmarcar">${ic('trash-2')}</button></span></div>
       <p class="comp-quem">${ic('user')}<span><strong>${esc(com)}</strong><small>${esc(a.servico)}</small></span></p>
@@ -468,6 +481,7 @@ function telaAgenda() {
       ${a.nota ? `<p class="comp-nota">${ic('file-text')}${esc(a.nota)}</p>` : ''}</article>`; }).join('')
       : `<p class="vazio">Nada marcado neste dia. Serviço pago pelo chat entra aqui sozinho.</p>`}</div>`;
 }
+let agAberta = false;
 
 // ---------- publicar ----------
 const OPCOES_PUB = () => [
@@ -541,24 +555,31 @@ function telaPerfil() {
       <label>E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>
       <label>Senha<input name="senha" type="password" required minlength="6" autocomplete="${criar ? 'new-password' : 'current-password'}" placeholder="${criar ? 'Pelo menos 6 caracteres' : ''}"></label>
       ${criar ? `<label>Seu nome<input name="nome" required minlength="2" maxlength="80" autocomplete="name" placeholder="Maria Aparecida"></label>
-      <label>Bairro<select name="bairro">${opcoesBairro('Centro')}</select></label>${escolhaPapel()}` : ''}</div>
+      <label>Bairro<select name="bairro">${opcoesBairro('Centro')}</select></label>${escolhaPapel()}
+      <label class="aceite"><input type="checkbox" name="aceite" required><span>Li e aceito os termos de uso e a política de privacidade</span></label>
+      <p class="nota-pag">Leia os <a href="#termos" target="_blank" rel="noopener">Termos de uso</a> e a <a href="#privacidade" target="_blank" rel="noopener">Política de privacidade</a> (abrem em outra aba).</p>` : ''}</div>
       <button class="btn btn-grande" type="submit">${criar ? 'Criar conta' : 'Entrar'}</button></form>
       <p class="nota-pag">Versão de teste do ServiçosJá. Seu e-mail não aparece para ninguém.</p></div>`;
   }
   const me = eu(), meus = D.posts.filter(p => p.prof === U.id);
   const salvos = D.salvos.size, curtidos = D.posts.filter(p => p.curtiu).length;
   return perfilTopo(me, {
+    fotoEditar: true,
     local: `<span>${ic('map-pin')}${esc(U.bairro)} · Uberlândia</span>`,
     botao: modo() === 'profissional' ? `<a class="btn btn-grande" href="#publicar">${ic('plus')}Publicar trabalho</a>` : `<a class="btn btn-grande" href="#servicos">${ic('search')}Procurar serviço</a>`,
     numeros: modo() === 'profissional' ? [['Publicações', meus.length], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id).length]] : null,
   }) + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>
     ${modo() === 'profissional' ? `<details class="bloco" ${U.cat ? '' : 'open'}><summary class="bloco-titulo">${ic('pencil')}Seus dados de profissional</summary>
       <form id="form-dados" class="form"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
-        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${camposProf(me)}</div><button class="btn" type="submit">Salvar</button></form></details>` : ''}
+        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${camposProf(me)}
+        ${bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
+          <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}</div><button class="btn" type="submit">Salvar</button></form></details>` : ''}
     <section class="bloco"><h2 class="bloco-titulo">Acesso Rápido</h2><div class="acesso">
       ${[['heart', 'Favoritos', curtidos, '#feed'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', salvos, '#feed']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
     ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${galeria(meus) || '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>` : ''}
-    <ul class="lista-links"><li><a href="#planos">${ic('crown')}<span>${assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'}</span>${ic('chevron-right', 'seta')}</a></li></ul>
+    <ul class="lista-links"><li><a href="#planos">${ic('crown')}<span>${assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'}</span>${ic('chevron-right', 'seta')}</a></li>
+      <li><a href="#termos">${ic('file-text')}<span>Termos de uso</span>${ic('chevron-right', 'seta')}</a></li>
+      <li><a href="#privacidade">${ic('shield-check')}<span>Política de privacidade</span>${ic('chevron-right', 'seta')}</a></li></ul>
     <p class="nota-pag">Conta: ${esc(U.email)}</p>
     <div class="perfil-rodape"><button class="btn btn-claro" data-acao="sair">${ic('log-out')}Sair</button></div>`;
 }
@@ -575,15 +596,61 @@ function telaPlanos() {
   ];
   const plano = U?.plano || 'gratis';
   const marca = v => v ? `<span class="tem">${ic('check')}<span class="sr">Tem</span></span>` : '<span class="nao-tem"><span aria-hidden="true">—</span><span class="sr">Não tem</span></span>';
-  const botao = id => plano === id ? `<span class="plano-atual">${ic('badge-check')}Seu plano</span>`
+  const ate = U?.plano_ate ? new Date(U.plano_ate).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }) : '';
+  const botao = id => plano === id ? `<span class="plano-atual">${ic('badge-check')}Seu plano${ate ? ` até ${esc(ate)}` : ''}</span>`
+      + (ate && COBRANCA_LIGADA ? `<button class="btn btn-texto btn-mini" data-acao="assinar" data-plano="${id}">Renovar</button>` : '')
     : `<button class="btn ${id === 'pro' ? '' : 'btn-claro'}" data-acao="assinar" data-plano="${id}">Assinar</button>`;
   return cabeca('Planos', { voltar: '#perfil' }) + `<div class="conteudo"><p class="sub">No Grátis você tem perfil, aparece na busca e recebe orçamento pelo chat. Para aparecer no feed de quem ainda não te conhece, escolha um plano.</p>
     <table class="tabela-planos"><caption class="sr">Básico e Pro lado a lado</caption>
       <thead><tr><td></td><th scope="col">Básico<small><b>${precoPlano('basico')}</b>por mês</small></th><th scope="col" class="col-pro">Pro ${selo({ pro: true })}<small><b>${precoPlano('pro')}</b>por mês</small></th></tr></thead>
       <tbody>${linhas.map(([t, b, p]) => `<tr><th scope="row">${t}</th><td>${marca(b)}</td><td class="col-pro">${marca(p)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td></td><td>${botao('basico')}</td><td class="col-pro">${botao('pro')}</td></tr></tfoot></table>
-    ${querPlano ? `<section class="cartao pagamento" aria-labelledby="t-pag"><h2 id="t-pag" class="titulo-secao">Assinar o ${NOME_PLANO[querPlano]}</h2>
-      <p>A cobrança por Pix ainda não está ligada nesta versão de teste. Para testar o feed, a equipe do ServiçosJá libera o plano na sua conta.</p></section>` : ''}</div>`;
+    ${querPlano ? `<section class="cartao pagamento" aria-labelledby="t-pag"><h2 id="t-pag" class="titulo-secao">Assinar o ${NOME_PLANO[querPlano]}</h2>${pagamentoPlano()}</section>` : ''}</div>`;
+}
+// Pix do plano pela função "cobranca"; o plano liga quando o Mercado Pago avisa a função (esta tela confere a cada 5 s).
+let pixAtual = null, esperaPix = null;
+function pagamentoPlano() {
+  const preco = reais(PRECOS[querPlano]);
+  if (!COBRANCA_LIGADA) return '<p>A cobrança por Pix ainda não está ligada nesta versão de teste. Para testar o feed, a equipe do ServiçosJá libera o plano na sua conta.</p>';
+  if (!U) return `<p>Entre na sua conta para assinar.</p><a class="btn" href="#perfil">Entrar ou criar conta</a>`;
+  if (pixAtual?.plano !== querPlano) return `<p>${preco} por 30 dias, pago por Pix. Não renova sozinho: quando acabar, você escolhe se paga de novo.</p>
+    <button class="btn" data-acao="gerar-pix">${ic('qr-code')}Gerar Pix de ${preco}</button>`;
+  return `<p>Abra o app do seu banco, escolha Pix e leia o QR Code ou cole o código.</p>
+    ${pixAtual.qr_code_base64 ? `<img class="pix-qr" src="data:image/png;base64,${esc(pixAtual.qr_code_base64)}" width="220" height="220" alt="QR Code do Pix de ${preco}">` : ''}
+    <label class="sr" for="pix-codigo">Código Pix copia e cola</label><textarea id="pix-codigo" class="pix-codigo" readonly rows="3">${esc(pixAtual.qr_code)}</textarea>
+    <button class="btn" data-acao="copiar-pix">${ic('qr-code')}Copiar código Pix</button>
+    <p class="nota-pag">Assim que o banco confirmar, o plano liga sozinho nesta tela.</p>`;
+}
+async function gerarPix() {
+  if (!U) { location.hash = '#perfil'; return; }
+  const plano = querPlano, ateAntes = U.plano_ate;
+  const { data, error } = await sb.functions.invoke('cobranca/pix', { body: { plano } });
+  if (error || !data?.qr_code) return avisar('Não deu para gerar o Pix agora. Tente de novo em instantes.');
+  pixAtual = { plano, ...data }; render();
+  clearInterval(esperaPix);
+  esperaPix = setInterval(async () => {
+    if (!pixAtual || !U || location.hash !== '#planos') { clearInterval(esperaPix); return; }
+    const novo = await quemEsta();
+    if (novo?.plano_ate && novo.plano_ate !== ateAntes) {
+      clearInterval(esperaPix); U = novo; pixAtual = null; querPlano = null;
+      await atualizar(); avisar(`Pagamento confirmado. Plano ${NOME_PLANO[U.plano]} ativo.`);
+    }
+  }, 5000);
+}
+
+// ---------- termos e privacidade (RASCUNHO até os donos aprovarem) ----------
+const TEXTOS = { termos: ['termos/termos-de-uso.md', 'Termos de uso'], privacidade: ['termos/privacidade.md', 'Política de privacidade'] };
+const textos = {};
+function telaTexto(qual) {
+  const [arq, titulo] = TEXTOS[qual];
+  if (!(qual in textos)) {
+    textos[qual] = null;
+    fetch(arq).then(r => r.ok ? r.text() : Promise.reject(r.status))
+      .then(t => { textos[qual] = mdParaHtml(t); }, () => { delete textos[qual]; avisar('Não deu para abrir o texto. Confira a internet.'); })
+      .then(() => { if (location.hash === '#' + qual) render(); });
+  }
+  return cabeca(titulo, { voltar: '#perfil' }) + `<div class="conteudo"><p class="rascunho">${ic('file-text')}<span><strong>Rascunho.</strong> Ainda não foi aprovado e pode mudar.</span></p>
+    <article class="texto-legal">${textos[qual] ?? '<p class="vazio">Carregando…</p>'}</article></div>`;
 }
 
 // ---------- roteador ----------
@@ -595,6 +662,7 @@ function render() {
     feed: telaFeed, reels: telaReels, ofertas: telaOfertas, servicos: () => telaServicos(arg), prof: () => telaProf(arg),
     chat: () => arg ? telaChat(arg) : telaChatLista(), pagar: () => telaPagar(arg), agenda: telaAgenda,
     publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, planos: telaPlanos,
+    termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
   };
   const n = telas[nome] ? nome : 'feed';
   if (U?.semPerfil && n !== 'perfil') { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
@@ -610,9 +678,10 @@ function render() {
   const enviado = ativo?.form?.hasAttribute('data-limpar');
   const digitando = mesma && !enviado && ativo?.id && ativo.matches('input:not([type=file]), textarea') ? [ativo.id, ativo.value] : null;
   const chave = c => `${c.form.id || c.form.className}|${c.form.dataset.post || ''}|${c.name}`;
-  const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chave(c), c.value])) : null;
+  const caixa = c => c.type === 'checkbox'; // caixa guarda o marcado, não o value
+  const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chave(c), caixa(c) ? c.checked : c.value])) : null;
   tela.innerHTML = telas[n]();
-  if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c.value = campos.get(chave(c)); });
+  if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c[caixa(c) ? 'checked' : 'value'] = campos.get(chave(c)); });
   if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); if (digitando[0] === 'busca') buscar(digitando[1]); } }
   const leg = $('#legenda'); if (leg) $('#conta-legenda').textContent = `${leg.value.length}/1000 caracteres`;
   menu(n);
@@ -656,7 +725,7 @@ document.addEventListener('click', e => {
   else if (d.dia) { diaAgenda = d.dia; mesAgenda = null; render(); }
   else if (d.mes) { const r = dataDeIso(diaAgenda), [a, m] = mesAgenda ?? [r.getFullYear(), r.getMonth()]; const x = new Date(a, m + Number(d.mes), 1); mesAgenda = [x.getFullYear(), x.getMonth()]; render(); }
   else if (d.forma) { formaPag = d.forma; render(); }
-  else if ('ligar' in d) avisar('Em breve a ligação abre no WhatsApp.');
+  else if ('ligar' in d) avisar('Este perfil não deixou WhatsApp. Converse por aqui no chat.');
   else if (d.rapida) umPorVez(() => mandar(location.hash.split('/')[1], { tipo: 'texto', texto: d.rapida }));
   else if (d.apagar) umPorVez(async () => {
     if (!confirm('Desmarcar este serviço da agenda de vocês dois?')) return;
@@ -671,7 +740,10 @@ document.addEventListener('click', e => {
   else if (d.acao === 'grav-enviar') umPorVez(enviarAudio);
   else if (d.audio) tocarAudio(b);
   else if (d.acao === 'assinar') { querPlano = d.plano; render(); $('.pagamento')?.scrollIntoView({ block: 'center' }); }
-  else if (d.acao === 'sair') umPorVez(async () => { pararGravacao(); pararAudio(); await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
+  else if (d.acao === 'gerar-pix') umPorVez(gerarPix);
+  else if (d.acao === 'copiar-pix') navigator.clipboard?.writeText(pixAtual?.qr_code || '').then(() => avisar('Código Pix copiado. Cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
+  else if (d.acao === 'ag-abrir') { agAberta = !agAberta; render(); }
+  else if (d.acao === 'sair') umPorVez(async () => { pararGravacao(); pararAudio(); pixAtual = null; await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
 });
 
 document.addEventListener('input', e => {
@@ -681,7 +753,30 @@ document.addEventListener('input', e => {
   if (e.target.id === 'legenda') { const c = $('#conta-legenda'); if (c) c.textContent = `${e.target.value.length}/1000 caracteres`; }
   if (e.target.name === 'papel') { papelCadastro = e.target.value; render(); }
 });
+// Foto de perfil: reduzida no aparelho a 512 px (a foto do celular tem MB e aparece em 44 a 112 px).
+function reduzirFoto(f, lado = 512) {
+  return createImageBitmap(f).then(img => {
+    const k = Math.min(1, lado / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return new Promise((ok, erro) => c.toBlob(b => b ? ok(b) : erro(new Error('foto')), 'image/jpeg', 0.85));
+  });
+}
+async function enviarFoto(f) {
+  if (!f.type.startsWith('image/')) return avisar('Escolha uma foto.');
+  avisar('Enviando foto…');
+  const blob = await reduzirFoto(f).catch(() => f); // navegador que não reduz manda a original
+  if (blob.size > 5 * 1024 * 1024) return avisar('Foto grande demais: até 5 MB.');
+  const path = `${U.id}/perfil-${Date.now()}.${blob.type === 'image/jpeg' ? 'jpg' : (f.name.split('.').pop() || 'img').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5)}`;
+  const up = await sb.storage.from('fotos').upload(path, blob, { contentType: blob.type });
+  if (up.error) return avisar('Não deu para enviar a foto. Confira a internet.');
+  const { error } = await sb.from('perfis').update({ foto_url: sb.storage.from('fotos').getPublicUrl(path).data.publicUrl }).eq('id', U.id);
+  if (error) return avisar(traduz(error));
+  U = await quemEsta(); await atualizar(); avisar('Foto de perfil atualizada.');
+}
+
 document.addEventListener('change', e => {
+  if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) umPorVez(() => enviarFoto(f)); return; }
   if (e.target.id !== 'arquivo-pub') return;
   const f = e.target.files?.[0]; if (!f) return;
   if (f.size > 20 * 1024 * 1024) { e.target.value = ''; return avisar('Arquivo grande demais: até 20 MB.'); }
@@ -712,7 +807,8 @@ document.addEventListener('submit', e => {
     } else if (f.id === 'form-pagar') {
       const m = orcamentoDe(f.dataset.msg); if (!m || m.orcamento.pago || m.para !== U.id) return;
       const o = m.orcamento, endereco = t(v.endereco); if (!endereco) return avisar('Escreva o endereço do serviço.');
-      const ag = await sb.from('agenda').insert({ cliente: U.id, profissional: m.de, data: o.data, hora: o.hora, servico: o.servico, endereco, valor: Number(o.valor) });
+      const ag = await sb.from('agenda').insert({ cliente: U.id, profissional: m.de, data: o.data, hora: o.hora, servico: o.servico, endereco, valor: Number(o.valor),
+        ...(bancoFase2 && { orcamento: m.id }) }); // o banco confere que o serviço é igual ao deste orçamento
       if (ag.error) return avisar(traduz(ag.error));
       // quem recebeu o orçamento pode marcar a própria mensagem (política "quem recebe marca lida")
       await sb.from('mensagens').update({ orcamento: { ...o, pago: true }, lida: true }).eq('id', m.id);
@@ -723,8 +819,17 @@ document.addEventListener('submit', e => {
       const r = modoConta === 'criar' ? await criarConta(dados) : await entrar(dados);
       if (r.erro) return avisar(r.erro);
       U = r.usuario; ouvirMensagens(); await atualizar(); window.scrollTo(0, 0); avisar(modoConta === 'criar' ? 'Conta criada. Boas-vindas ao ServiçosJá!' : 'Pronto, você entrou.');
+    } else if (f.id === 'form-agenda') {
+      const valor = Number(v.valor);
+      if (!t(v.cliente_nome) || !t(v.servico) || !t(v.endereco) || !ISO.test(v.data) || !HORA.test(v.hora) || !ehNum(valor)) return avisar('Preencha cliente, serviço, dia, hora, endereço e valor.');
+      const { error } = await sb.from('agenda').insert({ cliente: null, cliente_nome: t(v.cliente_nome), profissional: U.id, data: v.data, hora: v.hora,
+        servico: t(v.servico), endereco: t(v.endereco), valor, nota: t(v.nota) || null });
+      if (error) return avisar(traduz(error));
+      f.setAttribute('data-limpar', ''); agAberta = false; diaAgenda = v.data; mesAgenda = null;
+      await atualizar(); avisar('Marcado na sua agenda.');
     } else if (f.id === 'form-completar' || f.id === 'form-dados') {
       const dados = { ...v, nome: t(v.nome), oficio: t(v.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro', papel: v.papel || 'profissional' };
+      if ('whatsapp' in v) { dados.whatsapp = whatsappDe(v.whatsapp); if (dados.whatsapp === null) return avisar('Confira o WhatsApp: DDD e número, como (34) 99999-1234.'); }
       const erro = f.id === 'form-completar' ? await completarPerfil(U.id, dados) : await salvarPerfil(U.id, dados);
       if (erro) return avisar(erro);
       U = await quemEsta(); ouvirMensagens(); await atualizar(); avisar('Dados salvos.');

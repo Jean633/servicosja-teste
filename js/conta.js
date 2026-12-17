@@ -1,6 +1,7 @@
 // Conta de verdade (Supabase Auth + tabela perfis) e o cliente do banco usado pelo app inteiro.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js';
+import { planoVale } from './logica.js';
 
 export const sb = createClient(SUPABASE_URL, SUPABASE_CHAVE);
 
@@ -17,13 +18,24 @@ export function traduz(err) {
   return 'Não deu certo agora. Tente de novo em instantes.';
 }
 
+// Colunas públicas do perfil (o telefone fica fechado no banco). O whatsapp nasce no supabase/fase2-17-12.sql.
+const COLUNAS = 'id,nome,bairro,papel,oficio,cat,a_partir,garantia_dias,foto_url,plano,plano_ate';
+// false = o supabase/fase2-17-12.sql ainda não rodou (sem a coluna whatsapp nem agenda.orcamento).
+export let bancoFase2 = true;
+// shortcut: lê sem o whatsapp enquanto o fase2-17-12.sql não rodou (coluna ausente = erro 42703); depois do SQL pode sair.
+export async function lerPerfis(filtro = q => q) {
+  let r = await filtro(sb.from('perfis').select(bancoFase2 ? COLUNAS + ',whatsapp' : COLUNAS));
+  if (r.error?.code === '42703' && bancoFase2) { bancoFase2 = false; r = await filtro(sb.from('perfis').select(COLUNAS)); }
+  return r;
+}
+
 // Pessoa já logada neste aparelho (a sessão fica guardada pelo próprio Supabase). null = ninguém.
 export async function quemEsta() {
   const { data } = await sb.auth.getSession();
   const u = data.session?.user; if (!u) return null;
-  const { data: p, error } = await sb.from('perfis').select('id,nome,bairro,papel,oficio,cat,a_partir,garantia_dias,foto_url,plano,plano_ate').eq('id', u.id).maybeSingle();
+  const { data: p, error } = await lerPerfis(q => q.eq('id', u.id).maybeSingle());
   if (error || !p) return { semPerfil: true, id: u.id, email: u.email };
-  return { ...p, email: u.email };
+  return { ...p, plano: planoVale(p), email: u.email }; // plano vencido conta como Grátis
 }
 
 // Só os campos que a pessoa pode escrever; plano e validade só mudam pelo servidor.
@@ -32,7 +44,8 @@ const camposPerfil = d => {
   return { nome: d.nome, bairro: d.bairro, papel: prof ? 'profissional' : 'cliente',
     // dados de profissional ficam guardados mesmo no modo cliente (voltar a profissional não pede de novo)
     oficio: d.oficio || null, cat: d.cat || null,
-    a_partir: d.a_partir !== '' && d.a_partir != null ? Number(d.a_partir) : null };
+    a_partir: d.a_partir !== '' && d.a_partir != null ? Number(d.a_partir) : null,
+    ...(bancoFase2 && d.whatsapp !== undefined && { whatsapp: d.whatsapp || null }) };
 };
 
 export async function criarConta(d) {

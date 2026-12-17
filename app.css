@@ -603,3 +603,25 @@ body[data-tela="reels"] .menu { display: none; }
 .tabela-planos .nao-tem { color: var(--color-ink-3); }
 .plano-atual { display: inline-flex; align-items: center; gap: 4px; color: var(--color-good-ink); font-weight: 700; }
 .plano-cancelar { margin-top: var(--space-sm); }
+
+/* ---------- fase 2 (17/12): foto de perfil, WhatsApp, agenda à mão, Pix dos planos, termos ---------- */
+.perfil-foto-bt { position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--color-brand); color: var(--color-brand-ink); box-shadow: 0 0 0 3px var(--color-card); cursor: pointer; }
+.perfil-foto-bt:hover { background: var(--color-brand-hover); }
+.perfil-foto-bt:focus-within { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.perfil-foto-bt .ic { width: 20px; height: 20px; }
+.perfil-botoes { display: flex; flex-direction: column; gap: var(--space-xs); width: 100%; }
+.form label.aceite { flex-direction: row; align-items: flex-start; gap: var(--space-xs); font-weight: 500; color: var(--color-ink); }
+.aceite input { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--color-brand); }
+.form label .dica { font-weight: 400; font-size: var(--text-xs); color: var(--color-ink-3); }
+.ag-novo { margin-top: var(--space-md); }
+.rascunho { display: flex; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-sm); background: var(--color-pro-soft); color: var(--color-pro-ink); font-size: var(--text-sm); }
+.rascunho .ic { flex: none; }
+.texto-legal { max-width: 70ch; color: var(--color-ink-2); }
+.texto-legal h2 { font-size: var(--text-xl); color: var(--color-ink); margin: var(--space-md) 0 var(--space-xs); }
+.texto-legal h3 { font-size: var(--text-lg); color: var(--color-ink); margin: var(--space-lg) 0 var(--space-xs); }
+.texto-legal p, .texto-legal ul { margin: 0 0 var(--space-sm); }
+.texto-legal ul { padding-left: var(--space-lg); }
+.texto-legal li + li { margin-top: var(--space-2xs); }
+.texto-legal strong { color: var(--color-ink); }
+.pix-qr { align-self: center; width: 220px; height: 220px; image-rendering: pixelated; border: var(--rule-hair); border-radius: var(--radius-sm); }
+.pix-codigo { width: 100%; font-size: var(--text-xs); word-break: break-all; resize: none; }

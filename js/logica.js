@@ -10,6 +10,31 @@ export function distanciaKm(bairros, a, b) {
 export const planoDoProf = p => p?.pro ? 'pro' : p?.basico ? 'basico' : 'gratis';
 export const pesoDestaque = p => ({ pro: 2, basico: 1, gratis: 0 })[planoDoProf(p)];
 
+// Plano que vale agora: depois de plano_ate volta a Grátis (sem data = liberado à mão, sem fim).
+export const planoVale = (r, agora = new Date()) =>
+  r?.plano && r.plano !== 'gratis' && (!r.plano_ate || new Date(r.plano_ate) > agora) ? r.plano : 'gratis';
+
+// WhatsApp digitado de qualquer jeito -> "55DDNUMERO" (o formato que o banco aceita); '' = vazio; null = inválido.
+export function whatsappDe(txt) {
+  const d = String(txt ?? '').replace(/\D/g, '').replace(/^0+/, ''); // "034..." = DDD com o 0 da operadora
+  if (!d) return '';
+  const n = d.length <= 11 ? '55' + d : d;
+  return /^55[1-9][0-9][0-9]{8,9}$/.test(n) ? n : null;
+}
+export const linkWhatsapp = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+
+// Markdown simples dos termos (## título, parágrafo, "- " lista, **negrito**) em HTML, com o texto escapado antes.
+export function mdParaHtml(md) {
+  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inl = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  return md.replace(/\r/g, '').split(/\n{2,}/).map(b => b.trim()).filter(Boolean).map(b => {
+    const h = /^(#{1,3}) (.+)$/.exec(b);
+    if (h) return `<h${h[1].length + 1}>${inl(h[2])}</h${h[1].length + 1}>`;
+    if (b.split('\n').every(l => l.startsWith('- '))) return `<ul>${b.split('\n').map(l => `<li>${inl(l.slice(2))}</li>`).join('')}</ul>`;
+    return `<p>${inl(b.replace(/\n/g, ' '))}</p>`;
+  }).join('');
+}
+
 // Quem atende a categoria: Pro na frente, depois Básico (parceira 14/12), depois do mais perto ao mais longe; empate vai para a melhor nota.
 export function sugerir(profissionais, bairros, { categoria, bairro }) {
   return profissionais
