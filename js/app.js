@@ -164,15 +164,24 @@ function postCard(p) {
     ${abertos.has(p.id) ? comentariosPainel(p) : ''}</article>`;
 }
 
-// Patrocinadores no topo do feed: cartões estreitos (cabem 2 e um pedaço do 3º), o resto arrastando para a direita.
+// Publicidade no topo do feed: todos os anúncios inteiros na tela, sem arrastar (parceira 17/12 19:39), em grade 2x2.
 const linkPatro = u => /^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '';
-const faixaPatrocinadores = () => PATROCINADORES.length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="patro-titulo">Patrocinadores</h2>
-  <div class="trilho trilho-patro">${PATROCINADORES.map((x, i) => `<article class="patro-card">
-    <span class="patro-logo" style="--h:${Number(x.matiz) || 0}">${ic(x.icone || 'shopping-bag')}</span>
-    ${x.exemplo ? '<span class="patro-exemplo">Exemplo</span>' : ''}
-    <strong>${esc(x.nome)}</strong><p>${esc(x.frase)}</p>
-    ${linkPatro(x.link) ? `<a class="patro-bt" href="${esc(linkPatro(x.link))}" target="_blank" rel="noopener sponsored">${esc(x.botao || 'Ver loja')}</a>`
-      : `<button type="button" class="patro-bt" data-patro="${i}">${esc(x.botao || 'Ver loja')}</button>`}</article>`).join('')}</div></section>` : '';
+// Arte de exemplo feita por código (nenhuma marca real): fundo na cor do anúncio, um desenho simples e o ícone grande.
+const ARTES = {
+  pingos: '<circle cx="20" cy="18" r="9"/><circle cx="148" cy="60" r="14"/><path d="M60 0v26a8 8 0 0 0 16 0V0zM100 0v40a8 8 0 0 0 16 0V0z"/>',
+  ondas: '<path d="M0 50q20-12 40 0t40 0 40 0 40 0v30H0z"/><path d="M0 64q20-12 40 0t40 0 40 0 40 0v16H0z"/>',
+  listras: '<path d="M-10 80 50 0h16L6 80zM40 80 100 0h16L56 80zM90 80 150 0h16l-60 80z"/>',
+  bola: '<circle cx="140" cy="16" r="26"/><circle cx="18" cy="70" r="18"/>',
+};
+const artePatro = x => linkPatro(x.imagem) ? `<img src="${esc(linkPatro(x.imagem))}" alt="" loading="lazy">`
+  : `<svg viewBox="0 0 160 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ARTES[x.arte] || ARTES.bola}</svg>${ic(x.icone || 'shopping-bag', 'patro-ic')}`;
+const faixaPatrocinadores = () => PATROCINADORES.length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="patro-titulo">Publicidade</h2>
+  <div class="grade-patro">${PATROCINADORES.map((x, i) => {
+    const dentro = `<span class="patro-arte" style="--h:${Number(x.matiz) || 0}">${artePatro(x)}${x.exemplo ? '<span class="patro-exemplo">Exemplo</span>' : ''}</span>
+      <span class="patro-corpo"><strong>${esc(x.nome)}</strong><span class="patro-frase">${esc(x.frase)}</span><span class="patro-ver">${esc(x.botao || 'Ver loja')}${ic('chevron-right')}</span></span>`;
+    return linkPatro(x.link) ? `<a class="patro-card" href="${esc(linkPatro(x.link))}" target="_blank" rel="noopener sponsored">${dentro}</a>`
+      : `<button type="button" class="patro-card" data-patro="${i}">${dentro}</button>`;
+  }).join('')}</div></section>` : '';
 function telaFeed() {
   const posts = postsDoFeed();
   return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><span class="beta">Beta</span></header>
