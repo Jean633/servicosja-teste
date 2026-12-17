@@ -4,8 +4,8 @@
 export const PRECOS = {
   basico: 5.99,         // plano Básico por mês (parceira 14/12 10:42; Jean 10:43: "A palavra da minha parceira é lei")
   pro: 9.99,            // plano Pro por mês (idem)
-  oferta: 2,            // por Oferta da Semana (só assinante Pro)
-  notificacao: 1.99,    // por notificação para a região
+  oferta: 2,            // por Oferta da Semana, qualquer prestador, fora dos planos (parceira 17/12 18:00)
+  notificacao: 2,       // por notificação para todos, qualquer prestador, fora dos planos (parceira 17/12 17:56: "2$")
   taxaApp: 0.10,        // parte do app, descontada do profissional (valor de exemplo)
 };
 

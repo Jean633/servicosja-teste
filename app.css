@@ -625,3 +625,25 @@ body[data-tela="reels"] .menu { display: none; }
 .texto-legal strong { color: var(--color-ink); }
 .pix-qr { align-self: center; width: 220px; height: 220px; image-rendering: pixelated; border: var(--rule-hair); border-radius: var(--radius-sm); }
 .pix-codigo { width: 100%; font-size: var(--text-xs); word-break: break-all; resize: none; }
+
+/* ---------- fase 3 (17/12): oferta com desconto, aviso a todos, painel do Pro ---------- */
+.oferta-foto video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.oferta-desconto { position: absolute; top: var(--space-xs); left: var(--space-xs); padding: 2px var(--space-xs); border-radius: var(--radius-sm); background: var(--color-oferta-2); color: #fff; font-weight: 800; font-size: var(--text-sm); }
+.notif-aviso .notif-txt p { overflow-wrap: anywhere; }
+.painel-post { border-top: var(--rule-hair); padding: var(--space-xs) 0; }
+.painel-post summary { display: flex; align-items: center; gap: var(--space-sm); min-height: 56px; cursor: pointer; list-style: none; }
+.painel-post summary::-webkit-details-marker { display: none; }
+.painel-post[open] summary .seta { transform: rotate(180deg); }
+.painel-mini { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-sm); object-fit: cover; background: var(--color-paper); }
+.painel-post-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.painel-post-txt strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.painel-post-txt small { color: var(--color-ink-2); }
+.painel-sub { font-size: var(--text-sm); margin: var(--space-sm) 0 var(--space-2xs); color: var(--color-ink-2); }
+.painel-nomes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
+.painel-nomes a { display: flex; align-items: center; gap: var(--space-xs); min-height: 44px; text-decoration: none; font-weight: 600; }
+.painel-post .seta { flex: none; }
+.formas-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.formas-3 button { min-height: 88px; padding: var(--space-sm); }
+.formas-3 strong { font-size: var(--text-sm); }
+.oferta-desconto { right: auto; width: max-content; justify-self: start; }
+.oferta-autor .logo, .oferta-autor .retrato { flex: none; width: 28px; height: 28px; }
