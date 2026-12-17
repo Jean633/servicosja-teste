@@ -1,0 +1,63 @@
+/* ServiçosJá v5 · cores e lugares copiados do Figma Make e do Lovable da parceira (12/12/2026)
+ * azul da barra #155DFD · laranja das ofertas #FF6900 > vermelho #FB2C36 · azul da Agenda #2B7FFF · fundo #F8F8F8
+ * letra: Inter (a do desenho dela), base de 18 px (melhoria nossa para o público de 40 a 60 anos)
+ */
+:root {
+  --color-paper: oklch(98.5% 0.002 247);
+  --color-paper-2: oklch(96.7% 0.003 265);
+  --color-card: oklch(100% 0 0);
+  --color-ink: oklch(21% 0.034 265);
+  --color-ink-2: oklch(37.3% 0.034 260);
+  --color-ink-3: oklch(55.1% 0.027 264);
+  --color-rule: oklch(92.8% 0.006 265);
+
+  --color-brand: oklch(54.6% 0.245 262.9);
+  --color-brand-hover: oklch(48.8% 0.243 264.4);
+  --color-brand-2: oklch(62.3% 0.214 259.8);
+  --color-brand-ink: oklch(100% 0 0);
+  --color-brand-soft: oklch(97% 0.014 254.6);
+  --color-brand-soft-2: oklch(93.2% 0.032 255.6);
+  --color-ja: oklch(82.8% 0.111 230.3);
+  --color-beta: oklch(90.1% 0.058 230.9);
+
+  --color-oferta: oklch(70.5% 0.213 47.6);
+  --color-oferta-2: oklch(63.7% 0.237 25.3);
+  --color-oferta-ink: oklch(55.3% 0.195 38.4);
+  --color-oferta-soft: oklch(98.7% 0.026 102.2);
+  --color-oferta-caixa: oklch(96.2% 0.059 95.6);
+  --color-oferta-borda: oklch(92.4% 0.12 95.7);
+  --color-pro-ink: oklch(47.3% 0.137 46.2);
+  --color-pro-soft: oklch(96.2% 0.059 95.6);
+  --color-good: oklch(62.7% 0.194 149.2);
+  --color-good-ink: oklch(52.7% 0.154 150.1);
+  --color-good-soft: oklch(96.2% 0.044 156.7);
+  --color-bad: oklch(63.7% 0.237 25.3);
+  --color-heart: oklch(63.7% 0.237 25.3);
+  --color-star: oklch(79.5% 0.184 86);
+  --color-online: oklch(72.3% 0.219 149.6);
+  --color-roxo: oklch(62.7% 0.265 303.9);
+  --color-focus: oklch(62.3% 0.214 259.8);
+  --color-shadow: oklch(21% 0.034 265 / 0.07);
+  --color-shadow-2: oklch(21% 0.034 265 / 0.16);
+  --color-noite: oklch(13% 0.028 262);
+
+  --font-display: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --text-2xs: 0.625rem; --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.125rem;
+  --text-xl: 1.375rem; --text-2xl: 1.625rem;
+
+  --space-2xs: 0.25rem; --space-xs: 0.5rem; --space-sm: 0.75rem; --space-md: 1rem;
+  --space-lg: 1.5rem; --space-xl: 2rem; --space-2xl: 3rem;
+
+  --radius-sm: 8px; --radius-md: 14px; --radius-lg: 20px; --radius-pill: 999px;
+  --rule-hair: 1px solid var(--color-rule);
+  --sombra: 0 1px 3px var(--color-shadow), 0 1px 2px var(--color-shadow);
+  --sombra-alta: 0 10px 24px var(--color-shadow-2);
+
+  --barra-menu: 4.1rem;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms; --dur-med: 220ms;
+}
