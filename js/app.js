@@ -54,7 +54,7 @@ async function recarregar() {
   D.agenda = ag.data;
   const faltam = D.msgs.filter(m => m.tipo === 'audio' && !D.audioUrl.has(m.audio_path)).map(m => m.audio_path);
   // Link assinado já pronto: no iPhone o áudio só toca se o play sair direto do toque, sem esperar a rede.
-  if (faltam.length) { const { data } = await sb.storage.from('audios').createSignedUrls(faltam, 6 * 3600); (data || []).forEach(s => s.signedUrl && D.audioUrl.set(s.path, s.signedUrl)); }
+  if (faltam.length) { const { data } = await sb.storage.from('audios').createSignedUrls(faltam, 24 * 3600); (data || []).forEach(s => s.signedUrl && D.audioUrl.set(s.path, s.signedUrl)); }
   D.pronto = true;
 }
 // Em fila: cada pedido lê o banco depois de ser feito (pegar carona numa leitura já em andamento devolvia dado velho).
@@ -410,7 +410,9 @@ function tocarAudio(b) {
   const el = new Audio(url);
   tocando = { rota: location.hash, id: b.dataset.audio, el };
   el.onended = pararAudio;
-  el.play().catch(() => { pararAudio(); avisar('Não deu para tocar este áudio neste aparelho.'); });
+  const falhou = () => { pararAudio(); D.audioUrl.delete(b.dataset.path); atualizar(); avisar('Não deu para tocar. Toque de novo em instantes.'); };
+  el.onerror = falhou;
+  el.play().catch(e => { if (e?.name !== 'AbortError') falhou(); });
   pintarAudio(); relogioAudio = setInterval(pintarAudio, 100);
 }
 
