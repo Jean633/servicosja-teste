@@ -262,7 +262,7 @@ function telaProf(id) {
     nota: `<p class="perfil-nota">${estrela(p)} <span>(${p.avaliacoes} avaliações)</span></p>`,
     local: `<span>${ic('map-pin')}Bairro ${esc(p.bairro)} · ${km ? virgula(km) + ' km' : 'perto de você'}</span>`,
     botao: `<a class="btn btn-grande" href="#chat/${id}">${ic('message-circle')}Enviar mensagem</a>`,
-    numeros: [['Publicações', posts.length], ['Seguidores', D.seguindo.filter(s => s.seguido === id).length], ['Avaliações', p.avaliacoes]],
+    numeros: [['Publicações', posts.length], ['Seguidores', D.seguindo.filter(s => s.seguido === id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === id).length], ['Avaliações', p.avaliacoes]],
   }) + `<p class="perfil-bio">${esc(p.oficio)} no bairro ${esc(p.bairro)}, em Uberlândia.${p.aPartir ? ` A partir de ${reais(p.aPartir)}${p.garantia ? `, com ${p.garantia >= 365 ? '1 ano' : p.garantia + ' dias'} de garantia` : ''}.` : ''}</p>
     <section class="bloco" aria-labelledby="t-port"><h2 id="t-port" class="bloco-titulo">${ic('briefcase')}Portfólio</h2>
       ${galeria(posts) || '<p class="vazio">Ainda sem fotos no portfólio.</p>'}</section>
