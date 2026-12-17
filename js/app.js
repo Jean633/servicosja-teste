@@ -677,6 +677,8 @@ async function lerPainel() {
   P.entregas = en.error ? [] : en.data; P.visitas = vi.error ? [] : vi.data; P.lido = true;
 }
 const jaEntregue = new Set(), jaVisitou = new Set();
+// Troca de conta na mesma aba: o painel e os registros da conta anterior não passam para a nova (achado do Codex 17/12).
+const limparPainel = () => { P.entregas = []; P.visitas = []; P.lido = false; jaEntregue.clear(); jaVisitou.clear(); };
 // shortcut: registra ao desenhar o feed (todos os posts aparecem de uma vez); com paginação, registrar só o que entra na tela.
 function registrarEntregas() {
   if (!U || U.semPerfil) return;
@@ -816,7 +818,7 @@ document.addEventListener('click', e => {
   else if (d.acao === 'gerar-pix') umPorVez(gerarPix);
   else if (d.acao === 'copiar-pix') navigator.clipboard?.writeText(pixAtual?.qr_code || '').then(() => avisar('Código Pix copiado. Cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
   else if (d.acao === 'ag-abrir') { agAberta = !agAberta; render(); }
-  else if (d.acao === 'sair') umPorVez(async () => { pararGravacao(); pararAudio(); pixAtual = null; await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
+  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); pixAtual = null; await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
 });
 
 document.addEventListener('input', e => {
@@ -901,7 +903,7 @@ document.addEventListener('submit', e => {
       const dados = { ...v, email: t(v.email), nome: t(v.nome), oficio: t(v.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro' };
       const r = modoConta === 'criar' ? await criarConta(dados) : await entrar(dados);
       if (r.erro) return avisar(r.erro);
-      U = r.usuario; ouvirMensagens(); await atualizar(); window.scrollTo(0, 0); avisar(modoConta === 'criar' ? 'Conta criada. Boas-vindas ao ServiçosJá!' : 'Pronto, você entrou.');
+      limparPainel(); U = r.usuario; ouvirMensagens(); await atualizar(); window.scrollTo(0, 0); avisar(modoConta === 'criar' ? 'Conta criada. Boas-vindas ao ServiçosJá!' : 'Pronto, você entrou.');
     } else if (f.id === 'form-agenda') {
       const valor = Number(v.valor);
       if (!t(v.cliente_nome) || !t(v.servico) || !t(v.endereco) || !ISO.test(v.data) || !HORA.test(v.hora) || !ehNum(valor)) return avisar('Preencha cliente, serviço, dia, hora, endereço e valor.');
