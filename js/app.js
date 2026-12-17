@@ -164,30 +164,23 @@ function postCard(p) {
     ${abertos.has(p.id) ? comentariosPainel(p) : ''}</article>`;
 }
 
-// Publicidade no topo do feed: todos os anúncios inteiros na tela, sem arrastar (parceira 17/12 19:39), em grade 2x2.
+// Publicidade logo abaixo de Ofertas e Agenda: 2 banners baixos lado a lado, como na tela que a parceira montou (17/12 20:04).
 const linkPatro = u => /^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '';
-// Arte de exemplo feita por código (nenhuma marca real): fundo na cor do anúncio, um desenho simples e o ícone grande.
-const ARTES = {
-  pingos: '<circle cx="20" cy="18" r="9"/><circle cx="148" cy="60" r="14"/><path d="M60 0v26a8 8 0 0 0 16 0V0zM100 0v40a8 8 0 0 0 16 0V0z"/>',
-  ondas: '<path d="M0 50q20-12 40 0t40 0 40 0 40 0v30H0z"/><path d="M0 64q20-12 40 0t40 0 40 0 40 0v16H0z"/>',
-  listras: '<path d="M-10 80 50 0h16L6 80zM40 80 100 0h16L56 80zM90 80 150 0h16l-60 80z"/>',
-  bola: '<circle cx="140" cy="16" r="26"/><circle cx="18" cy="70" r="18"/>',
-};
-const artePatro = x => linkPatro(x.imagem) ? `<img src="${esc(linkPatro(x.imagem))}" alt="" loading="lazy">`
-  : `<svg viewBox="0 0 160 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ARTES[x.arte] || ARTES.bola}</svg>${ic(x.icone || 'shopping-bag', 'patro-ic')}`;
-const faixaPatrocinadores = () => PATROCINADORES.length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="patro-titulo">Publicidade</h2>
+const imgPatro = u => /^img\/[\w.-]+$/.test(u || '') ? u : linkPatro(u);
+const faixaPatrocinadores = () => PATROCINADORES.length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="sr">Publicidade</h2>
   <div class="grade-patro">${PATROCINADORES.map((x, i) => {
-    const dentro = `<span class="patro-arte" style="--h:${Number(x.matiz) || 0}">${artePatro(x)}${x.exemplo ? '<span class="patro-exemplo">Exemplo</span>' : ''}</span>
-      <span class="patro-corpo"><strong>${esc(x.nome)}</strong><span class="patro-frase">${esc(x.frase)}</span><span class="patro-ver">${esc(x.botao || 'Ver loja')}${ic('chevron-right')}</span></span>`;
+    const rotulo = `Publicidade: ${x.nome}. ${x.frase || ''}`;
+    const dentro = `${imgPatro(x.imagem) ? `<img src="${esc(imgPatro(x.imagem))}" alt="${esc(rotulo)}" width="380" height="170" loading="lazy">` : `<span class="patro-sem-img"><strong>${esc(x.nome)}</strong>${esc(x.frase || '')}</span>`}
+      ${x.exemplo ? '<span class="patro-exemplo">Exemplo</span>' : ''}`;
     return linkPatro(x.link) ? `<a class="patro-card" href="${esc(linkPatro(x.link))}" target="_blank" rel="noopener sponsored">${dentro}</a>`
-      : `<button type="button" class="patro-card" data-patro="${i}">${dentro}</button>`;
+      : `<button type="button" class="patro-card" data-patro="${i}" aria-label="${esc(rotulo)}">${dentro}</button>`;
   }).join('')}</div></section>` : '';
 function telaFeed() {
   const posts = postsDoFeed();
   return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><span class="beta">Beta</span></header>
-    <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissionais ou palavras-chaves...</span></a></div>
-    <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas"><strong>${ic('tag')}Ofertas</strong><small>Descontos especiais</small></a>
-      <a class="atalho atalho-agenda" href="#agenda"><strong>${ic('calendar-days')}Agenda</strong><small>Seus agendamentos</small></a></div>
+    <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissão...</span></a></div>
+    <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas">${ic('tag', 'atalho-ic')}<span><strong>Ofertas</strong><small>Descontos especiais</small></span>${ic('chevron-right', 'atalho-seta')}</a>
+      <a class="atalho atalho-agenda" href="#agenda">${ic('calendar-days', 'atalho-ic')}<span><strong>Agenda</strong><small>Seus agendamentos</small></span>${ic('chevron-right', 'atalho-seta')}</a></div>
     ${faixaPatrocinadores()}
     <section class="feed" aria-labelledby="t-feed"><div class="feed-cabeca"><h2 id="t-feed">Feed de Serviços</h2><span class="tendencia" role="img" aria-label="Em alta">${ic('trending-up')}</span></div>
       ${!D.pronto ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('')
