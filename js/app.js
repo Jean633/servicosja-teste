@@ -2,6 +2,7 @@ import { CATEGORIAS, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
 import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
+import { PATROCINADORES } from './patrocinadores.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -163,13 +164,22 @@ function postCard(p) {
     ${abertos.has(p.id) ? comentariosPainel(p) : ''}</article>`;
 }
 
+// Patrocinadores no topo do feed: cartões estreitos (cabem 2 e um pedaço do 3º), o resto arrastando para a direita.
+const linkPatro = u => /^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '';
+const faixaPatrocinadores = () => PATROCINADORES.length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="patro-titulo">Patrocinadores</h2>
+  <div class="trilho trilho-patro">${PATROCINADORES.map((x, i) => `<article class="patro-card">
+    <span class="patro-logo" style="--h:${Number(x.matiz) || 0}">${ic(x.icone || 'shopping-bag')}</span>
+    ${x.exemplo ? '<span class="patro-exemplo">Exemplo</span>' : ''}
+    <strong>${esc(x.nome)}</strong><p>${esc(x.frase)}</p>
+    ${linkPatro(x.link) ? `<a class="patro-bt" href="${esc(linkPatro(x.link))}" target="_blank" rel="noopener sponsored">${esc(x.botao || 'Ver loja')}</a>`
+      : `<button type="button" class="patro-bt" data-patro="${i}">${esc(x.botao || 'Ver loja')}</button>`}</article>`).join('')}</div></section>` : '';
 function telaFeed() {
-  const posts = postsDoFeed(), cores = ['laranja', 'azul'];
+  const posts = postsDoFeed();
   return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><span class="beta">Beta</span></header>
     <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissionais ou palavras-chaves...</span></a></div>
     <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas"><strong>${ic('tag')}Ofertas</strong><small>Descontos especiais</small></a>
       <a class="atalho atalho-agenda" href="#agenda"><strong>${ic('calendar-days')}Agenda</strong><small>Seus agendamentos</small></a></div>
-    ${D.ofertas.length ? `<div class="patrocinadas trilho" aria-label="Ofertas da semana">${D.ofertas.slice(0, 6).map((o, i) => `<article class="patro patro-${cores[i % 2]}"><strong>${esc(o.titulo)}</strong><p>${esc(o.texto)}</p><a class="patro-bt" href="#ofertas">Ver ofertas</a></article>`).join('')}</div>` : ''}
+    ${faixaPatrocinadores()}
     <section class="feed" aria-labelledby="t-feed"><div class="feed-cabeca"><h2 id="t-feed">Feed de Serviços</h2><span class="tendencia" role="img" aria-label="Em alta">${ic('trending-up')}</span></div>
       ${!D.pronto ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('')
         : vazio('image', 'Ainda não há publicações. Os profissionais assinantes mostram o trabalho aqui.', '<a class="btn" href="#servicos">Procurar profissional</a>')}</section>`;
@@ -808,6 +818,7 @@ document.addEventListener('click', e => {
     if (error) return avisar(traduz(error));
     await atualizar(); avisar('Serviço desmarcado.');
   });
+  else if (d.patro) avisar('Este é um exemplo. Aqui entra o site ou o WhatsApp do patrocinador.');
   else if (d.acao === 'voltar') history.length > 1 ? history.back() : (location.hash = '#feed');
   else if (d.acao === 'orc-abrir') { orcAberto = !orcAberto; render(); }
   else if (d.acao === 'grav-comecar') comecarGravacao();

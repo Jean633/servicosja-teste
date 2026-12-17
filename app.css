@@ -647,3 +647,14 @@ body[data-tela="reels"] .menu { display: none; }
 .formas-3 strong { font-size: var(--text-sm); }
 .oferta-desconto { right: auto; width: max-content; justify-self: start; }
 .oferta-autor .logo, .oferta-autor .retrato { flex: none; width: 28px; height: 28px; }
+
+/* ---------- patrocinadores do feed (parceira 17/12 19:27) ---------- */
+.patro-titulo { padding: var(--space-sm) var(--space-md) 0; font-size: var(--text-xs); font-weight: 700; color: var(--color-ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.trilho-patro { grid-auto-columns: min(10.5rem, 42%); padding-top: var(--space-xs); }
+.patro-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding: var(--space-sm); border: var(--rule-hair); border-radius: var(--radius-md); background: var(--color-card); }
+.patro-logo { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-sm); background: oklch(92% 0.06 var(--h)); color: oklch(45% 0.16 var(--h)); }
+.patro-logo .ic { width: 22px; height: 22px; }
+.patro-exemplo { position: absolute; top: var(--space-xs); right: var(--space-xs); padding: 1px 6px; border-radius: var(--radius-pill); background: var(--color-paper); color: var(--color-ink-2); font-size: var(--text-2xs); font-weight: 700; }
+.patro-card strong { font-size: var(--text-sm); line-height: 1.25; }
+.patro-card p { flex: 1; font-size: var(--text-xs); color: var(--color-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.patro-card .patro-bt { min-height: 36px; margin-top: 4px; padding: 0 var(--space-sm); border: 0; background: var(--color-brand); color: var(--color-brand-ink); font-size: var(--text-xs); cursor: pointer; }
