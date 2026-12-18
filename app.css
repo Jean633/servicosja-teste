@@ -275,7 +275,7 @@ body[data-tela="reels"] .menu { display: none; }
 .lista-cats summary { display: flex; align-items: center; gap: var(--space-sm); min-height: 64px; padding: var(--space-xs) var(--space-md); cursor: pointer; list-style: none; }
 .lista-cats summary::-webkit-details-marker { display: none; }
 .lista-cats summary:hover { background: var(--color-paper); }
-.lista-cats details[open] .seta { transform: rotate(180deg); }
+.lista-cats details[open] > summary .seta { transform: rotate(180deg); }
 .seta { transition: transform var(--dur-fast) var(--ease-out); }
 .cat-ic { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--radius-sm); background: oklch(95% 0.04 var(--h)); color: oklch(45% 0.13 var(--h)); }
 .cat-ic .ic { width: 24px; height: 24px; }
@@ -287,6 +287,15 @@ body[data-tela="reels"] .menu { display: none; }
 .cat-subs a:hover { border-color: var(--color-brand); color: var(--color-brand); }
 .cat-subs .cat-todos { background: var(--color-brand-soft); color: var(--color-brand); font-weight: 700; border-color: transparent; }
 @media (max-width: 379px) { .cat-subs { padding-left: var(--space-md); } }
+/* 3 níveis como no protótipo da parceira: categoria > subcategoria (com o número) > serviços */
+.cat-grupos { padding: 0 var(--space-md) var(--space-md) calc(44px + var(--space-md) + var(--space-sm)); }
+.cat-grupos .cat-subs { padding: 0 0 var(--space-sm); }
+.lista-cats .cat-sub summary { min-height: 44px; padding: 0; gap: var(--space-xs); border-top: var(--rule-hair); }
+.cat-sub summary > span:first-child { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: 600; }
+.cat-sub summary small { color: var(--color-ink-2); font-size: var(--text-xs); }
+.cat-sub summary .seta { width: 16px; height: 16px; }
+.cat-grupos .cat-todos { display: inline-flex; align-items: center; min-height: 40px; margin-top: var(--space-xs); padding: 0 12px; border-radius: var(--radius-pill); background: var(--color-brand-soft); color: var(--color-brand); font-size: var(--text-sm); font-weight: 700; text-decoration: none; }
+@media (max-width: 379px) { .cat-grupos { padding-left: var(--space-md); } }
 .lista-resultados { list-style: none; margin: 0; padding: var(--space-2xs) 0; background: var(--color-card); }
 .lista-resultados li + li { border-top: var(--rule-hair); }
 .lista-resultados a { display: flex; align-items: center; gap: var(--space-sm); min-height: 60px; padding: var(--space-xs) var(--space-md); text-decoration: none; font-weight: 600; }

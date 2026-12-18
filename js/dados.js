@@ -16,22 +16,120 @@ export const REGRA_FEED = {
   pesoPlano: { gratis: 0, basico: 0, pro: 1 },  // parceira 14/12: o Pro tem mais exposição
 };
 
+// Lista igual à do protótipo da parceira (tela "Todos os Serviços", lida em 17/12 22:20): 15 categorias,
+// 93 subcategorias e 202 serviços, na mesma ordem e com os mesmos nomes. subs: [subcategoria, [serviços]].
 export const CATEGORIAS = [
-  { id: 'consertos', icone: 'wrench', matiz: 35, nome: 'Assistência e Consertos', subs: ['Fogão', 'Geladeira', 'Máquina de lavar', 'Micro-ondas', 'Ar-condicionado', 'TV'] },
-  { id: 'reformas', icone: 'paint-roller', matiz: 60, nome: 'Reformas', subs: ['Pedreiro', 'Pintor', 'Piso vinílico', 'Cimento queimado', 'Azulejista', 'Gesseiro'] },
-  { id: 'eletricista', icone: 'zap', matiz: 85, nome: 'Eletricista', subs: ['Tomada e interruptor', 'Chuveiro', 'Quadro de luz', 'Instalação de lustre'] },
-  { id: 'domesticos', icone: 'spray-can', matiz: 200, nome: 'Domésticos', subs: ['Diarista', 'Passadeira', 'Cozinheira', 'Babá', 'Jardineiro'] },
-  { id: 'automoveis', icone: 'car', matiz: 250, nome: 'Automóveis', subs: ['Mecânico', 'Funilaria', 'Lava-jato', 'Guincho', 'Frete'] },
-  { id: 'saude', icone: 'heart-pulse', matiz: 15, nome: 'Saúde', subs: ['Cuidador de idosos', 'Fisioterapeuta', 'Nutricionista', 'Enfermeira'] },
-  { id: 'beleza', icone: 'scissors', matiz: 330, nome: 'Beleza', subs: ['Cabeleireira', 'Manicure', 'Maquiadora', 'Barbeiro'] },
-  { id: 'vendas', icone: 'shopping-bag', matiz: 290, nome: 'Vendas', subs: ['Revendedora', 'Doces e salgados', 'Artesanato'] },
-  { id: 'locacoes', icone: 'party-popper', matiz: 310, nome: 'Locações', subs: ['Cadeiras e mesas', 'Pula-pula', 'Som e luz', 'Tenda'] },
-  { id: 'negocios', icone: 'briefcase', matiz: 230, nome: 'Negócios', subs: ['Contador', 'Advogado', 'Despachante'] },
-  { id: 'ensino', icone: 'graduation-cap', matiz: 265, nome: 'Ensino', subs: ['Reforço escolar', 'Inglês', 'Música', 'Autoescola'] },
-  { id: 'eventos', icone: 'cake', matiz: 350, nome: 'Eventos', subs: ['Buffet', 'Fotógrafo', 'Decoração', 'DJ', 'Garçom', 'Bolo', 'Filmagem'] },
-  { id: 'informatica', icone: 'laptop', matiz: 215, nome: 'Informática', subs: ['Formatação', 'Conserto de celular', 'Rede e Wi-Fi', 'Site'] },
-  { id: 'artistico', icone: 'palette', matiz: 140, nome: 'Artístico', subs: ['Tatuador', 'Músico', 'Desenhista', 'Grafite'] },
+  { id: 'consertos', icone: 'wrench', matiz: 35, nome: 'Assistência e Consertos', subs: [
+    ['Assistência Técnica', ['Televisão', 'Ar Condicionado', 'Aparelho de Som', 'Video Game', 'Câmera', 'Aquecedor a Gás']],
+    ['Eletrodomésticos', ['Lava Roupa', 'Geladeira e Freezer', 'Fogão e Cooktop', 'Micro-ondas', 'Lava Louças', 'Máquina de Costura']],
+    ['Informática e Telefonia', ['Celular', 'Computador/Notebooks', 'Tablet', 'Impressora', 'Cabeamento e Redes']],
+    ['Venda de Aparelhos', ['Novos', 'Usados']]] },
+  { id: 'reformas', icone: 'paint-roller', matiz: 60, nome: 'Reformas e Reparos', subs: [
+    ['Aluguel de Maquinarias', ['Todos os tipos de equipamentos']],
+    ['Construção', ['Pedreiros', 'Arquitetos', 'Limpeza Pós Obras', 'Engenheiro', 'Marmoraria e Granitos', 'Poço Artesiano', 'Remoção de Entulho', 'Design de Interiores']],
+    ['Instalações', ['Segurança Eletrônica', 'Automação Residencial', 'Instalações de Eletrônicos', 'Antenista', 'Toldos e Coberturas', 'Cerca Elétrica', 'Serpentina']],
+    ['Casa', ['Decorador', 'Montador de Móveis', 'Paisagista', 'Jardinagem', 'Piscina', 'Redes de Proteção', 'Coifas e Exaustores', 'Instalação de Papel de Parede', 'Banheira', 'Instalador de Cortinas', 'Cortinas Sob Medida', 'Calhas de Rufos', 'Serralheiro', 'Corretor', 'Arquiteto', 'Designer de Interiores', 'Painéis Solares', 'Estofados', 'Móveis']],
+    ['Reformas e Reparos', ['Eletricista', 'Gesso e Drywall', 'Pintor', 'Vidraceiro', 'Vidraçaria', 'Serralheria e Solda', 'Encanador', 'Gás', 'Pavimentação']],
+    ['Serviços Gerais', ['Dedetizador', 'Desentupidor', 'Marceneiro', 'Marido de Aluguel', 'Chaveiro', 'Mudanças e Carretos', 'Tapeceiro', 'Impermeabilizador', 'Desinfecção']]] },
+  { id: 'eletricista', icone: 'zap', matiz: 85, nome: 'Eletricista', subs: [
+    ['Instalação, Conserto ou Manutenção', ['Serviços elétricos em geral']],
+    ['Fiação Elétrica', ['Instalação e manutenção de fiação']],
+    ['Instalação de Ventilador de Teto', ['Montagem e instalação']]] },
+  { id: 'domesticos', icone: 'house', matiz: 200, nome: 'Serviços Domésticos', subs: [
+    ['Diarista', ['Limpeza residencial']],
+    ['Limpeza de Piscina', ['Manutenção e limpeza']],
+    ['Limpeza de Estofados e Tapetes', ['Limpeza profissional']],
+    ['Babá', ['Cuidado infantil']],
+    ['Cozinheira', ['Preparo de refeições']]] },
+  { id: 'automoveis', icone: 'car', matiz: 250, nome: 'Automóveis', subs: [
+    ['Lavajato', ['Lavagem completa', 'Lavagem a seco']],
+    ['Funilaria', ['Reparos de lataria']],
+    ['Guincho', ['Reboque 24h']],
+    ['Borracharia', ['Troca de pneus', 'Alinhamento e balanceamento']],
+    ['Mecânica Geral', ['Serviços mecânicos completos']],
+    ['Insulfilme/Vidraçaria Automotiva', ['Instalação de insulfilme', 'Troca de vidros']],
+    ['Polimento e Limpeza', ['Polimento automotivo', 'Limpeza detalhada']],
+    ['Transportes', ['Motoboy', 'Van Escolar', 'Van Empresarial', 'Fretes']]] },
+  { id: 'saude', icone: 'heart-pulse', matiz: 15, nome: 'Saúde', subs: [
+    ['Dentista', ['Odontologia geral']],
+    ['Enfermeira/Cuidador', ['Cuidados domiciliares']],
+    ['Psicólogo', ['Terapia e consultas']],
+    ['Doula', ['Acompanhamento gestacional']],
+    ['Nutricionista', ['Planos alimentares']],
+    ['Veterinário', ['Cuidados veterinários']],
+    ['Médico', ['Consultas médicas']],
+    ['Quiropraxia', ['Tratamentos quiropráticos']],
+    ['Terapia Alternativa', ['Acupuntura', 'Reiki', 'Aromaterapia']],
+    ['Fonoaudióloga', ['Terapia da fala']],
+    ['Fisioterapeuta', ['Fisioterapia e reabilitação']],
+    ['Personal Trainer', ['Treinamento personalizado']]] },
+  { id: 'beleza', icone: 'scissors', matiz: 330, nome: 'Beleza', subs: [
+    ['Manicure', ['Manicure e unhas']],
+    ['Pedicure', ['Pedicure e pés']],
+    ['Lash Designer e Sobrancelha', ['Extensão de cílios', 'Design de sobrancelha', 'Micropigmentação']],
+    ['Podóloga', ['Tratamento de pés']],
+    ['Cabeleireiro', ['Cortes e penteados']],
+    ['Barbeiro', ['Cortes masculinos']],
+    ['Visagista', ['Consultoria de imagem']],
+    ['Maquiador', ['Maquiagem profissional']],
+    ['Esteticista', ['Tratamentos estéticos']],
+    ['Bronzeamento', ['Bronzeamento artificial']],
+    ['Harmonização', ['Harmonização facial']]] },
+  { id: 'vendas', icone: 'shopping-bag', matiz: 290, nome: 'Vendas', subs: [
+    ['Eletrônicos', ['Venda de eletrônicos']],
+    ['Eletrodomésticos', ['Venda de eletrodomésticos']],
+    ['Veículos', ['Automóveis', 'Motos', 'Caminhões', 'Van', 'Bicicleta']],
+    ['Imóveis', ['Casas', 'Apartamentos', 'Chácara', 'Rancho', 'Fazenda']],
+    ['Locações', ['Salão de Festas', 'Casa', 'Apartamento', 'Studio', 'Kitnet', 'Sala Comercial']]] },
+  { id: 'negocios', icone: 'briefcase', matiz: 230, nome: 'Negócios e Especializados', subs: [
+    ['Advogado', ['Consultoria jurídica']],
+    ['Contador', ['Contabilidade']],
+    ['Assessor de Investimentos', ['Consultoria financeira']],
+    ['Fotógrafo', ['Fotografia profissional']],
+    ['Gráfica', ['Serviços gráficos']],
+    ['Costuras', ['Serviços de costura']]] },
+  { id: 'ensino', icone: 'graduation-cap', matiz: 265, nome: 'Ensino', subs: [
+    ['Aulas de Idiomas', ['Inglês', 'Espanhol', 'Francês', 'Outros idiomas']],
+    ['Aulas de Música', ['Instrumentos', 'Canto']],
+    ['Pré Vestibular/Pré ENEM', ['Preparatório para vestibular']],
+    ['Professor Particular', ['Reforço escolar']],
+    ['Concursos', ['Preparatório para concursos']]] },
+  { id: 'eventos', icone: 'party-popper', matiz: 350, nome: 'Eventos', subs: [
+    ['Floricultura', ['Arranjos florais']],
+    ['Buffet', ['Aniversário', 'Casamento', 'Chá de Bebê', 'Corporativo', 'Formatura', 'Outros']],
+    ['Churrasqueiro', ['Churrasco para eventos']],
+    ['Bartenders', ['Drinks e coquetéis']],
+    ['Confeitaria', ['Bolos e doces']],
+    ['Equipe e Suporte', ['Recepcionistas', 'Cerimonialistas']],
+    ['Equipamentos para Festa', ['Brinquedos', 'Entretenimento e Jogos', 'Mesas e Cadeiras']],
+    ['Garçons e Copeiras', ['Serviço de mesa']],
+    ['Segurança', ['Segurança para eventos']],
+    ['Local para Eventos', ['Casas', 'Chácaras', 'Fazenda', 'Restaurante', 'Salão de Festas']],
+    ['Carros de Casamento', ['Locação de veículos']],
+    ['Organização de Eventos', ['Planejamento completo']],
+    ['Serviços Complementares', ['Decoração', 'Fotógrafo', 'Brindes e Lembrancinhas', 'Florista']]] },
+  { id: 'informatica', icone: 'laptop', matiz: 215, nome: 'Informática', subs: [
+    ['TI', ['Suporte técnico']],
+    ['Programador', ['Desenvolvimento de software']],
+    ['Designer Gráfico', ['Design gráfico']],
+    ['Marketing', ['Marketing digital']]] },
+  { id: 'artistico', icone: 'palette', matiz: 140, nome: 'Artístico', subs: [
+    ['Artesanatos', ['Trabalhos artesanais']],
+    ['Pinturas', ['Pinturas artísticas']],
+    ['Músicos', ['Apresentações musicais']]] },
+  { id: 'esportes', icone: 'trophy', matiz: 110, nome: 'Esportes', subs: [
+    ['Professor de Futebol', ['Aulas de futebol']],
+    ['Professor de Tênis', ['Aulas de tênis']],
+    ['Professor de Beach Tênis', ['Aulas de beach tênis']],
+    ['Professor de Vôleibol', ['Aulas de vôlei']],
+    ['Professor de Natação', ['Aulas de natação']],
+    ['Professor de Lutas', ['Boxe', 'Muay Thai', 'Jiu-Jitsu', 'Karatê', 'Judô']]] },
+  { id: 'outros', icone: 'phone', matiz: 180, nome: 'Outros', subs: [
+    ['Influencer', ['Marketing de influência']],
+    ['Freelancer', ['Trabalhos freelance']]] },
 ];
+// Locações saiu da lista dela como categoria (agora fica dentro de Vendas e de Eventos): perfil salvo com ela abre Eventos.
+export const CAT_ANTIGA = { locacoes: 'eventos' };
 
 // Coordenadas aproximadas em km a partir do Centro (só para medir distância no exemplo).
 export const BAIRROS = {
@@ -52,7 +150,7 @@ export const PROFISSIONAIS = [
   { id: 'p15', nome: 'Piso Certo Udi', oficio: 'Piso vinílico e laminado', cat: 'reformas', bairro: 'Santa Mônica', nota: 4.8, avaliacoes: 76, pro: false, basico: true, aPartir: 35, garantia: 365, orcamento: { servico: 'Piso vinílico no quarto (12 m²)', valor: 540 } },
   { id: 'p7', foto: '1704749301600-29be53d0f534', nome: 'Dona Cida', oficio: 'Diarista', cat: 'domesticos', bairro: 'Luizote de Freitas', nota: 5.0, avaliacoes: 64, pro: true, aPartir: 150, garantia: 0, orcamento: { servico: 'Faxina completa (casa de 2 quartos)', valor: 180 } },
   { id: 'p8', nome: 'Limpa Bem Udi', oficio: 'Limpeza residencial', cat: 'domesticos', bairro: 'Umuarama', nota: 4.4, avaliacoes: 112, pro: false, aPartir: 160, garantia: 0, orcamento: { servico: 'Limpeza pós-obra', valor: 320 } },
-  { id: 'p9', nome: 'Festa Feliz Locações', oficio: 'Pula-pula, mesas e cadeiras', cat: 'locacoes', bairro: 'Custódio Pereira', nota: 4.8, avaliacoes: 95, pro: false, basico: true, aPartir: 120, garantia: 0, orcamento: { servico: 'Pula-pula + 10 mesas no sábado', valor: 250 } },
+  { id: 'p9', nome: 'Festa Feliz Locações', oficio: 'Pula-pula, mesas e cadeiras', cat: 'eventos', bairro: 'Custódio Pereira', nota: 4.8, avaliacoes: 95, pro: false, basico: true, aPartir: 120, garantia: 0, orcamento: { servico: 'Pula-pula + 10 mesas no sábado', valor: 250 } },
   { id: 'p10', foto: '1709675155252-f00141380412', nome: 'Thiago Celulares', oficio: 'Conserto de celular e PC', cat: 'informatica', bairro: 'Centro', nota: 4.5, avaliacoes: 176, pro: true, aPartir: 60, garantia: 90, orcamento: { servico: 'Troca de tela de celular', valor: 220 } },
   { id: 'p11', nome: 'Auto Mecânica Planalto', oficio: 'Mecânico', cat: 'automoveis', bairro: 'Planalto', nota: 4.6, avaliacoes: 88, pro: false, aPartir: 100, garantia: 90, orcamento: { servico: 'Revisão com troca de óleo', valor: 350 } },
   { id: 'p12', foto: '1656473031961-9d5d9ee19f40', nome: 'Bia Unhas e Cabelo', oficio: 'Manicure e cabeleireira', cat: 'beleza', bairro: 'Segismundo Pereira', nota: 4.9, avaliacoes: 251, pro: true, aPartir: 35, garantia: 0, orcamento: { servico: 'Pé e mão em casa', valor: 70 } },

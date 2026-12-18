@@ -1,4 +1,4 @@
-import { CATEGORIAS, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
+import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
 import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
@@ -24,7 +24,7 @@ const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 const D = { pessoas: new Map(), posts: [], ofertas: [], avisos: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
-  cat: r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
+  cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
   foto: midiaSegura(r.foto_url), whatsapp: whatsappDe(r.whatsapp) || null, nota: 0, avaliacoes: 0 }; };
 const pessoa = id => D.pessoas.get(id);
 const profs = () => [...D.pessoas.values()].filter(p => p.papel === 'profissional');
@@ -235,7 +235,7 @@ function telaServicos(arg) {
     const c = cat(arg); if (!c) return cabeca('Serviços', { voltar: '#servicos' }) + vazio('search', 'Categoria não encontrada.');
     const ps = sugerir(profs(), BAIRROS, { categoria: c.id, bairro: meuBairro() });
     return cabeca(esc(c.nome), { voltar: '#servicos' }) + `<div class="conteudo">
-      <div class="chips" aria-label="Tipos de serviço">${c.subs.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</div>
+      <div class="chips" aria-label="Tipos de serviço">${c.subs.map(([s]) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       ${ps.length ? `<ul class="lista-profs">${ps.map(linhaProf).join('')}</ul>`
         : vazio('search', D.pronto ? 'Ainda não tem profissional desta categoria. Conhece alguém? Indique o ServiçosJá.' : 'Carregando…')}</div>`;
   }
@@ -243,7 +243,9 @@ function telaServicos(arg) {
     + `<div id="resultados"></div>
     <ul class="lista-cats">${CATEGORIAS.map(c => { const n = profs().filter(p => p.cat === c.id).length;
       return `<li><details><summary><span class="cat-ic" style="--h:${c.matiz}">${ic(c.icone)}</span><span class="cat-txt"><strong>${esc(c.nome)}</strong><small>${n ? `${n} profissiona${n > 1 ? 'is' : 'l'}` : `${c.subs.length} categorias`}</small></span>${ic('chevron-down', 'seta')}</summary>
-      <div class="cat-subs">${c.subs.map(s => `<a href="#servicos/${c.id}">${esc(s)}</a>`).join('')}<a class="cat-todos" href="#servicos/${c.id}">Ver profissionais ${ic('chevron-right')}</a></div></details></li>`; }).join('')}</ul>`;
+      <div class="cat-grupos">${c.subs.map(([s, itens]) => `<details class="cat-sub"><summary><span>${esc(s)}</span><small>${itens.length}</small>${ic('chevron-down', 'seta')}</summary>
+        <div class="cat-subs">${itens.map(i => `<a href="#servicos/${c.id}">${esc(i)}</a>`).join('')}</div></details>`).join('')}
+        <a class="cat-todos" href="#servicos/${c.id}">Ver profissionais ${ic('chevron-right')}</a></div></details></li>`; }).join('')}</ul>`;
 }
 
 function buscar(txt) {
@@ -251,7 +253,7 @@ function buscar(txt) {
   $('.lista-cats')?.toggleAttribute('hidden', t.length >= 2);
   if (t.length < 2) { out.innerHTML = ''; return; }
   const cats = [];
-  CATEGORIAS.forEach(c => [c.nome, ...c.subs].forEach(s => { if (s.toLowerCase().includes(t)) cats.push([c, s === c.nome ? '' : s]); }));
+  CATEGORIAS.forEach(c => new Set([c.nome, ...c.subs.flat(2)]).forEach(s => { if (s.toLowerCase().includes(t)) cats.push([c, s === c.nome ? '' : s]); }));
   const ps = profs().filter(p => (p.nome + ' ' + p.oficio).toLowerCase().includes(t)).sort((a, b) => pesoDestaque(b) - pesoDestaque(a)); // Pro, depois Básico, na frente
   out.innerHTML = `<ul class="lista-resultados">${cats.slice(0, 6).map(([c, s]) => `<li><a href="#servicos/${c.id}"><span class="cat-ic" style="--h:${c.matiz}">${ic(c.icone)}</span><span>${esc(s || c.nome)} <small>${esc(c.nome)}</small></span></a></li>`).join('')}
     ${ps.slice(0, 4).map(p => `<li><a href="#prof/${p.id}">${retrato(p, 40)}<span>${esc(p.nome)} ${selo(p)} <small>${esc(p.oficio)}</small></span></a></li>`).join('')}
@@ -576,7 +578,7 @@ function telaNotificacoes() {
 let modoConta = 'criar', papelCadastro = 'cliente';
 const opcoesBairro = sel => Object.keys(BAIRROS).map(b => `<option ${b === sel ? 'selected' : ''}>${b}</option>`).join('');
 const camposProf = (p = {}) => `<label>O que você faz<input name="oficio" required maxlength="80" value="${esc(p.oficio || '')}" placeholder="Ex.: Eletricista residencial"></label>
-  <label>Categoria<select name="cat" required>${CATEGORIAS.map(c => `<option value="${c.id}" ${c.id === p.cat ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
+  <label>Categoria<select name="cat" required>${CATEGORIAS.map(c => `<option value="${c.id}" ${c.id === (CAT_ANTIGA[p.cat] || p.cat) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
   <label>Preço a partir de (R$)<input name="a_partir" type="number" min="0" step="1" inputmode="numeric" value="${p.aPartir || ''}" placeholder="Opcional"></label>`;
 const escolhaPapel = () => `<label>Como vai usar<select name="papel"><option value="cliente">Quero contratar</option><option value="profissional" ${papelCadastro === 'profissional' ? 'selected' : ''}>Sou profissional</option></select></label>
   ${papelCadastro === 'profissional' ? camposProf() : ''}`;
