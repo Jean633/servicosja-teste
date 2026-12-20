@@ -32,6 +32,7 @@
   --color-good-ink: oklch(52.7% 0.154 150.1);
   --color-good-soft: oklch(96.2% 0.044 156.7);
   --color-bad: oklch(63.7% 0.237 25.3);
+  --color-bad-ink: oklch(50.5% 0.19 27.5);
   --color-heart: oklch(63.7% 0.237 25.3);
   --color-star: oklch(79.5% 0.184 86);
   --color-online: oklch(72.3% 0.219 149.6);

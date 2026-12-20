@@ -11,3 +11,14 @@ export const PATROCINADORES = [
   { nome: 'Loja de Ferramentas', frase: 'Qualidade e preço justo!', imagem: 'img/anuncio-exemplo-ferramentas.jpg', link: '', exemplo: true },
   { nome: 'Piscinas OK', frase: 'Sua piscina com qualidade!', imagem: 'img/anuncio-exemplo-piscinas.jpg', link: '', exemplo: true },
 ];
+
+// Planos publicitários (parceira 18/12, imagem "Planos Publicitários"; 12:41 "7 dias grátis no feed"; 20/12 10:41 cupom "30% no 1 mes").
+// O anual (R$ 24,90/mês) fica fora até medir as visitas. Tela #anunciar. Preço do anúncio só muda aqui.
+export const ANUNCIO_GRATIS_DIAS = 7;
+export const PLANOS_ANUNCIO = [
+  { id: 'mes', nome: '1 mês', porMes: 39.90, meses: 1, nota: 'Sem renovação' },
+  { id: 'semestre', nome: '6 meses', porMes: 29.90, meses: 6 },
+];
+// Cupom que a parceira manda a quem quiser: desconto só no 1º mês. Para trocar ou pôr outro código, mude aqui e publique.
+// shortcut: o cupom é conferido no navegador (o código fica visível no site); quando a cobrança ligar, a função "cobranca" confere no servidor.
+export const CUPONS = { BEMVINDO30: { desconto: 0.30 } };

@@ -673,3 +673,15 @@ body[data-tela="reels"] .menu { display: none; }
 .patro-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .patro-sem-img { display: flex; flex-direction: column; justify-content: center; height: 100%; padding: var(--space-xs); font-size: 12px; text-align: left; }
 .patro-exemplo { position: absolute; top: 3px; right: 3px; padding: 0 5px; border-radius: var(--radius-pill); background: oklch(100% 0 0 / 0.85); color: var(--color-ink-2); font-size: 12px; font-weight: 700; line-height: 1.4; }
+
+/* ---------- Anuncie no ServiçosJá (planos publicitários e cupom) ---------- */
+.anuncio-gratis { display: flex; align-items: center; gap: var(--space-sm); margin-top: var(--space-sm); background: var(--color-good-soft); border-color: transparent; box-shadow: none; }
+.anuncio-gratis > .ic { flex: none; width: 28px; height: 28px; color: var(--color-good-ink); }
+.anuncio-gratis strong { display: block; color: var(--color-good-ink); font-size: var(--text-md); }
+.anuncio-gratis small { color: var(--color-ink-2); font-size: var(--text-sm); }
+.planos-anuncio button { padding: var(--space-md) var(--space-sm); }
+.planos-anuncio .preco { color: var(--color-ink); font-size: clamp(1rem, 5vw, var(--text-lg)); font-weight: 800; white-space: nowrap; }
+.cupom-msg { display: flex; align-items: center; gap: 6px; min-height: 1.5em; margin: var(--space-xs) 0 0; font-size: var(--text-sm); font-weight: 600; }
+.cupom-msg .ic { flex: none; width: 18px; height: 18px; }
+.cupom-ok { color: var(--color-good-ink); }
+.cupom-erro { color: var(--color-bad-ink); }

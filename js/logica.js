@@ -6,6 +6,17 @@ export function distanciaKm(bairros, a, b) {
   return Math.round(Math.hypot(x1 - x2, y1 - y2) * 10) / 10;
 }
 
+// Cupom do anúncio: aceita minúscula e espaço; devolve { codigo, desconto } ou null.
+export function acharCupom(codigo, cupons) {
+  const k = String(codigo ?? '').trim().toUpperCase();
+  return k && Object.hasOwn(cupons, k) ? { codigo: k, ...cupons[k] } : null;
+}
+// Plano de anúncio em centavos (sem erro de vírgula): 1º mês com o desconto do cupom e o total do plano.
+export function contaAnuncio(plano, cupom) {
+  const mes = Math.round(plano.porMes * 100), primeiro = cupom ? Math.round(mes * (1 - cupom.desconto)) : mes;
+  return { primeiroMes: primeiro / 100, total: (mes * plano.meses - mes + primeiro) / 100 };
+}
+
 // Plano do profissional de exemplo: 'pro' | 'basico' | 'gratis'.
 export const planoDoProf = p => p?.pro ? 'pro' : p?.basico ? 'basico' : 'gratis';
 export const pesoDestaque = p => ({ pro: 2, basico: 1, gratis: 0 })[planoDoProf(p)];

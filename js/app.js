@@ -1,8 +1,8 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
-import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml } from './logica.js';
+import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
-import { PATROCINADORES } from './patrocinadores.js';
+import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS, ANUNCIO_GRATIS_DIAS } from './patrocinadores.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -112,7 +112,7 @@ const midiaHtml = (p, w, cls = '') => p.tipo === 'video'
 // ---------- barra de baixo (ordem do Lovable da parceira, contador do Figma) ----------
 const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['agenda', 'Agenda', 'calendar-days'],
   ['publicar', 'Publicar', 'plus'], ['chat', 'Chat', 'message-circle'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', planos: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
@@ -618,6 +618,7 @@ function telaPerfil() {
       ${[['heart', 'Favoritos', curtidos, '#feed'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', salvos, '#feed']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
     ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${galeria(meus) || '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>` : ''}
     <ul class="lista-links">${modo() === 'profissional' ? `<li><a href="#painel">${ic('trending-up')}<span>Painel${ehPro() ? '' : ' · Pro'}</span>${ic('chevron-right', 'seta')}</a></li>` : ''}<li><a href="#planos">${ic('crown')}<span>${assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'}</span>${ic('chevron-right', 'seta')}</a></li>
+      <li><a href="#anunciar">${ic('megaphone')}<span>Anunciar no ServiçosJá</span>${ic('chevron-right', 'seta')}</a></li>
       <li><a href="#termos">${ic('file-text')}<span>Termos de uso</span>${ic('chevron-right', 'seta')}</a></li>
       <li><a href="#privacidade">${ic('shield-check')}<span>Política de privacidade</span>${ic('chevron-right', 'seta')}</a></li></ul>
     <p class="nota-pag">Conta: ${esc(U.email)}</p>
@@ -648,6 +649,29 @@ function telaPlanos() {
     ${ehPro() ? `<a class="btn btn-claro" href="#painel">${ic('trending-up')}Abrir meu painel</a>` : ''}
     <p class="nota-pag">Ofertas da Semana e notificações para todos não fazem parte dos planos: qualquer profissional publica, quantas vezes quiser, por ${centavos(PRECOS.oferta)} cada, em <a href="#publicar">Publicar</a>.</p>
     ${querPlano ? `<section class="cartao pagamento" aria-labelledby="t-pag"><h2 id="t-pag" class="titulo-secao">Assinar o ${NOME_PLANO[querPlano]}</h2>${pagamentoPlano()}</section>` : ''}</div>`;
+}
+// Planos publicitários: quem quer o banner na faixa Publicidade do feed (dados e cupom em js/patrocinadores.js).
+let planoAnuncio = 'mes', cupomAnuncio = null, cupomErro = '';
+function telaAnunciar() {
+  const p = PLANOS_ANUNCIO.find(x => x.id === planoAnuncio) || PLANOS_ANUNCIO[0], c = contaAnuncio(p, cupomAnuncio);
+  return cabeca('Anuncie no ServiçosJá', { voltar: '#perfil' }) + `<div class="conteudo">
+    <p class="sub">Seu banner aparece no feed, logo abaixo de Ofertas e Agenda, para quem procura serviço em Uberlândia.</p>
+    <div class="cartao anuncio-gratis">${ic('sparkles')}<p><strong>${ANUNCIO_GRATIS_DIAS} dias grátis no feed</strong><small>Seu anúncio entra no ar sem pagar nada. Se gostar, continua com um dos planos abaixo.</small></p></div>
+    <h2 class="titulo-secao">Escolha o plano</h2>
+    <div class="formas planos-anuncio" role="radiogroup" aria-label="Plano do anúncio">
+      ${PLANOS_ANUNCIO.map(x => `<button type="button" role="radio" aria-checked="${x.id === p.id}" data-plano-anuncio="${x.id}"><strong>${esc(x.nome)}</strong><b class="preco">${centavos(x.porMes)}</b><small>${x.meses > 1 ? `por mês, ${centavos(contaAnuncio(x, null).total).replace(' ', '&nbsp;')} no total` : esc(x.nota || '')}</small></button>`).join('')}</div>
+    <h2 class="titulo-secao">Tem cupom?</h2>
+    <form id="form-cupom" class="form-comentario" novalidate><label class="sr" for="cupom">Código do cupom</label>
+      <input id="cupom" name="cupom" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="Digite o código" aria-describedby="cupom-msg">
+      <button class="btn btn-mini" type="submit">Aplicar</button></form>
+    <p id="cupom-msg" class="cupom-msg ${cupomErro ? 'cupom-erro' : cupomAnuncio ? 'cupom-ok' : ''}" role="${cupomErro ? 'alert' : 'status'}">${cupomErro
+      ? `${ic('x')}${esc(cupomErro)}` : cupomAnuncio ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${Math.round(cupomAnuncio.desconto * 100)} % de desconto no 1º mês.` : ''}</p>
+    <section class="cartao divisao" aria-labelledby="t-anuncio"><h2 id="t-anuncio" class="titulo-secao">Quanto você paga</h2><dl>
+      <div><dt>Primeiros ${ANUNCIO_GRATIS_DIAS} dias</dt><dd>Grátis</dd></div>
+      <div><dt>1º mês</dt><dd>${centavos(c.primeiroMes)}${cupomAnuncio ? `<small>com o cupom (era ${centavos(p.porMes)})</small>` : ''}</dd></div>
+      ${p.meses > 1 ? `<div><dt>Do 2º ao ${p.meses}º mês</dt><dd>${centavos(p.porMes)}/mês</dd></div><div><dt>Total dos ${p.meses} meses</dt><dd>${centavos(c.total)}</dd></div>` : ''}</dl></section>
+    <button class="btn btn-grande" data-acao="anunciar">${ic('megaphone')}Quero anunciar</button>
+    <p class="nota-pag">Versão de teste: nada é cobrado ainda.</p></div>`;
 }
 // Pix do plano pela função "cobranca"; o plano liga quando o Mercado Pago avisa a função (esta tela confere a cada 5 s).
 let pixAtual = null, esperaPix = null;
@@ -748,7 +772,7 @@ function render() {
   const telas = {
     feed: telaFeed, reels: telaReels, ofertas: telaOfertas, servicos: () => telaServicos(arg), prof: () => telaProf(arg),
     chat: () => arg ? telaChat(arg) : telaChatLista(), pagar: () => telaPagar(arg), agenda: telaAgenda,
-    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, planos: telaPlanos, painel: telaPainel,
+    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, planos: telaPlanos, anunciar: telaAnunciar, painel: telaPainel,
     termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
   };
   const n = telas[nome] ? nome : 'feed';
@@ -822,6 +846,9 @@ document.addEventListener('click', e => {
     if (error) return avisar(traduz(error));
     await atualizar(); avisar('Serviço desmarcado.');
   });
+  else if (d.planoAnuncio) { planoAnuncio = d.planoAnuncio; render(); }
+  // shortcut: cobrança do anúncio não existe ainda (COBRANCA_LIGADA=false); quando ligar, este botão abre o Pix do plano escolhido.
+  else if (d.acao === 'anunciar') avisar('Versão de teste: a cobrança ainda não está ligada. A equipe do ServiçosJá coloca o seu anúncio no ar.');
   else if (d.patro) avisar('Este é um exemplo. Aqui entra o site ou o WhatsApp do patrocinador.');
   else if (d.acao === 'voltar') history.length > 1 ? history.back() : (location.hash = '#feed');
   else if (d.acao === 'orc-abrir') { orcAberto = !orcAberto; render(); }
@@ -889,7 +916,11 @@ document.addEventListener('submit', e => {
   const f = e.target, v = Object.fromEntries(new FormData(f));
   const t = s => String(s ?? '').trim();
   umPorVez(async () => {
-    if (f.id === 'form-chat') {
+    if (f.id === 'form-cupom') {
+      cupomAnuncio = acharCupom(v.cupom, CUPONS);
+      cupomErro = cupomAnuncio ? '' : t(v.cupom) ? 'Cupom não encontrado. Confira as letras e os números.' : 'Digite o código do cupom.';
+      render();
+    } else if (f.id === 'form-chat') {
       const texto = t(v.msg); if (!texto) return;
       f.setAttribute('data-limpar', '');
       if (!await mandar(location.hash.split('/')[1], { tipo: 'texto', texto })) f.removeAttribute('data-limpar');
