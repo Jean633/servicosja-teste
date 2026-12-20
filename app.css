@@ -685,3 +685,4 @@ body[data-tela="reels"] .menu { display: none; }
 .cupom-msg .ic { flex: none; width: 18px; height: 18px; }
 .cupom-ok { color: var(--color-good-ink); }
 .cupom-erro { color: var(--color-bad-ink); }
+.cupom-aviso { color: var(--color-oferta-ink); }

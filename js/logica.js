@@ -11,10 +11,12 @@ export function acharCupom(codigo, cupons) {
   const k = String(codigo ?? '').trim().toUpperCase();
   return k && Object.hasOwn(cupons, k) ? { codigo: k, ...cupons[k] } : null;
 }
-// Plano de anúncio em centavos (sem erro de vírgula): 1º mês com o desconto do cupom e o total do plano.
+// Plano de anúncio em centavos (sem erro de vírgula). O cupom só vale nos planos da lista dele (sem lista, em todos):
+// aí dá os dias grátis e o desconto no 1º mês; fora disso, preço cheio e 0 dias grátis.
 export function contaAnuncio(plano, cupom) {
-  const mes = Math.round(plano.porMes * 100), primeiro = cupom ? Math.round(mes * (1 - cupom.desconto)) : mes;
-  return { primeiroMes: primeiro / 100, total: (mes * plano.meses - mes + primeiro) / 100 };
+  const vale = !!cupom && (!cupom.planos || cupom.planos.includes(plano.id));
+  const mes = Math.round(plano.porMes * 100), primeiro = vale ? Math.round(mes * (1 - cupom.desconto)) : mes;
+  return { vale, diasGratis: vale ? cupom.diasGratis || 0 : 0, primeiroMes: primeiro / 100, total: (mes * plano.meses - mes + primeiro) / 100 };
 }
 
 // Plano do profissional de exemplo: 'pro' | 'basico' | 'gratis'.

@@ -2,7 +2,7 @@ import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, REGRA_FEED } from './dados.js'
 import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
-import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS, ANUNCIO_GRATIS_DIAS } from './patrocinadores.js';
+import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -654,22 +654,25 @@ function telaPlanos() {
 let planoAnuncio = 'mes', cupomAnuncio = null, cupomErro = '';
 function telaAnunciar() {
   const p = PLANOS_ANUNCIO.find(x => x.id === planoAnuncio) || PLANOS_ANUNCIO[0], c = contaAnuncio(p, cupomAnuncio);
+  const convite = Object.values(CUPONS)[0]; // a faixa diz o que o cupom dá; sem cupom, ninguém ganha dias grátis
   return cabeca('Anuncie no ServiçosJá', { voltar: '#perfil' }) + `<div class="conteudo">
     <p class="sub">Seu banner aparece no feed, logo abaixo de Ofertas e Agenda, para quem procura serviço em Uberlândia.</p>
-    <div class="cartao anuncio-gratis">${ic('sparkles')}<p><strong>${ANUNCIO_GRATIS_DIAS} dias grátis no feed</strong><small>Seu anúncio entra no ar sem pagar nada. Se gostar, continua com um dos planos abaixo.</small></p></div>
+    ${convite ? `<div class="cartao anuncio-gratis">${ic('sparkles')}<p><strong>Recebeu um cupom?</strong><small>Ganha ${convite.diasGratis} dias grátis no feed e ${Math.round(convite.desconto * 100)} % de desconto no plano de 1 mês.</small></p></div>` : ''}
     <h2 class="titulo-secao">Escolha o plano</h2>
     <div class="formas planos-anuncio" role="radiogroup" aria-label="Plano do anúncio">
       ${PLANOS_ANUNCIO.map(x => `<button type="button" role="radio" aria-checked="${x.id === p.id}" data-plano-anuncio="${x.id}"><strong>${esc(x.nome)}</strong><b class="preco">${centavos(x.porMes)}</b><small>${x.meses > 1 ? `por mês, ${centavos(contaAnuncio(x, null).total).replace(' ', '&nbsp;')} no total` : esc(x.nota || '')}</small></button>`).join('')}</div>
-    <h2 class="titulo-secao">Tem cupom?</h2>
+    <h2 class="titulo-secao">Seu cupom</h2>
     <form id="form-cupom" class="form-comentario" novalidate><label class="sr" for="cupom">Código do cupom</label>
       <input id="cupom" name="cupom" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="Digite o código" aria-describedby="cupom-msg">
       <button class="btn btn-mini" type="submit">Aplicar</button></form>
-    <p id="cupom-msg" class="cupom-msg ${cupomErro ? 'cupom-erro' : cupomAnuncio ? 'cupom-ok' : ''}" role="${cupomErro ? 'alert' : 'status'}">${cupomErro
-      ? `${ic('x')}${esc(cupomErro)}` : cupomAnuncio ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${Math.round(cupomAnuncio.desconto * 100)} % de desconto no 1º mês.` : ''}</p>
+    <p id="cupom-msg" class="cupom-msg ${cupomErro ? 'cupom-erro' : !cupomAnuncio ? '' : c.vale ? 'cupom-ok' : 'cupom-aviso'}" role="${cupomErro ? 'alert' : 'status'}">${cupomErro
+      ? `${ic('x')}${esc(cupomErro)}` : !cupomAnuncio ? ''
+      : c.vale ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${c.diasGratis} dias grátis no feed e ${Math.round(cupomAnuncio.desconto * 100)} % de desconto no 1º mês.`
+      : `${ic('tag')}O cupom ${esc(cupomAnuncio.codigo)} vale só no plano de 1 mês.`}</p>
     <section class="cartao divisao" aria-labelledby="t-anuncio"><h2 id="t-anuncio" class="titulo-secao">Quanto você paga</h2><dl>
-      <div><dt>Primeiros ${ANUNCIO_GRATIS_DIAS} dias</dt><dd>Grátis</dd></div>
-      <div><dt>1º mês</dt><dd>${centavos(c.primeiroMes)}${cupomAnuncio ? `<small>com o cupom (era ${centavos(p.porMes)})</small>` : ''}</dd></div>
-      ${p.meses > 1 ? `<div><dt>Do 2º ao ${p.meses}º mês</dt><dd>${centavos(p.porMes)}/mês</dd></div><div><dt>Total dos ${p.meses} meses</dt><dd>${centavos(c.total)}</dd></div>` : ''}</dl></section>
+      ${c.diasGratis ? `<div><dt>Primeiros ${c.diasGratis} dias no feed</dt><dd>Grátis</dd></div>` : ''}
+      ${p.meses > 1 ? `<div><dt>Por mês</dt><dd>${centavos(p.porMes)}</dd></div><div><dt>Total dos ${p.meses} meses</dt><dd>${centavos(c.total)}</dd></div>`
+        : `<div><dt>${c.vale ? '1º mês' : '1 mês'}</dt><dd>${centavos(c.primeiroMes)}${c.vale ? `<small>com o cupom (era ${centavos(p.porMes)})</small>` : ''}</dd></div>`}</dl></section>
     <button class="btn btn-grande" data-acao="anunciar">${ic('megaphone')}Quero anunciar</button>
     <p class="nota-pag">Versão de teste: nada é cobrado ainda.</p></div>`;
 }
