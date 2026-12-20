@@ -657,7 +657,7 @@ function telaAnunciar() {
   const convite = Object.values(CUPONS)[0]; // a faixa diz o que o cupom dá; sem cupom, ninguém ganha dias grátis
   return cabeca('Anuncie no ServiçosJá', { voltar: '#perfil' }) + `<div class="conteudo">
     <p class="sub">Seu banner aparece no feed, logo abaixo de Ofertas e Agenda, para quem procura serviço em Uberlândia.</p>
-    ${convite ? `<div class="cartao anuncio-gratis">${ic('sparkles')}<p><strong>Recebeu um cupom?</strong><small>Ganha ${convite.diasGratis} dias grátis no feed e ${Math.round(convite.desconto * 100)} % de desconto no plano de 1 mês.</small></p></div>` : ''}
+    ${convite ? `<div class="cartao anuncio-gratis">${ic('sparkles')}<p><strong>Recebeu um cupom?</strong><small>Ganha ${convite.diasGratis} dias grátis no feed e ${Math.round(convite.desconto * 100)}&nbsp;% de desconto no plano de 1 mês.</small></p></div>` : ''}
     <h2 class="titulo-secao">Escolha o plano</h2>
     <div class="formas planos-anuncio" role="radiogroup" aria-label="Plano do anúncio">
       ${PLANOS_ANUNCIO.map(x => `<button type="button" role="radio" aria-checked="${x.id === p.id}" data-plano-anuncio="${x.id}"><strong>${esc(x.nome)}</strong><b class="preco">${centavos(x.porMes)}</b><small>${x.meses > 1 ? `por mês, ${centavos(contaAnuncio(x, null).total).replace(' ', '&nbsp;')} no total` : esc(x.nota || '')}</small></button>`).join('')}</div>
@@ -667,7 +667,7 @@ function telaAnunciar() {
       <button class="btn btn-mini" type="submit">Aplicar</button></form>
     <p id="cupom-msg" class="cupom-msg ${cupomErro ? 'cupom-erro' : !cupomAnuncio ? '' : c.vale ? 'cupom-ok' : 'cupom-aviso'}" role="${cupomErro ? 'alert' : 'status'}">${cupomErro
       ? `${ic('x')}${esc(cupomErro)}` : !cupomAnuncio ? ''
-      : c.vale ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${c.diasGratis} dias grátis no feed e ${Math.round(cupomAnuncio.desconto * 100)} % de desconto no 1º mês.`
+      : c.vale ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${c.diasGratis} dias grátis no feed e ${Math.round(cupomAnuncio.desconto * 100)}&nbsp;% de desconto no 1º mês.`
       : `${ic('tag')}O cupom ${esc(cupomAnuncio.codigo)} vale só no plano de 1 mês.`}</p>
     <section class="cartao divisao" aria-labelledby="t-anuncio"><h2 id="t-anuncio" class="titulo-secao">Quanto você paga</h2><dl>
       ${c.diasGratis ? `<div><dt>Primeiros ${c.diasGratis} dias no feed</dt><dd>Grátis</dd></div>` : ''}
