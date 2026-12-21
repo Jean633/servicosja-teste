@@ -9,6 +9,10 @@ import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 
 const hojeISO = (soma = 0) => { const d = new Date(); d.setDate(d.getDate() + soma); return isoLocal(d); };
 const horaDe = iso => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+// ?teste-pix no endereço mostra a cobrança só para quem abriu assim (teste com a chave de teste); quem manda é a função
+// no servidor, que em modo de teste só gera Pix para a conta escolhida.
+const PIX_LIGADO = COBRANCA_LIGADA || new URLSearchParams(location.search).has('teste-pix');
+if (COBRANCA_LIGADA) document.querySelector('.faixa-prototipo').textContent = 'Versão de teste · o Pix de planos, ofertas, notificações e anúncios é de verdade';
 const cat = id => CATEGORIAS.find(c => c.id === id);
 const ehTexto = v => typeof v === 'string';
 const ehNum = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -21,7 +25,7 @@ const midiaSegura = u => ehTexto(u) && u.startsWith(FOTOS_PUB) ? u : null;
 let U = null;            // perfil de quem entrou (tabela perfis + e-mail); null = ninguém
 const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // shortcut: carrega tudo de uma vez (cabe no teste, até algumas centenas de perfis e posts); com mais gente, paginar.
-const D = { pessoas: new Map(), posts: [], ofertas: [], avisos: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), pronto: false, sessaoLida: false };
+const D = { pessoas: new Map(), posts: [], ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
@@ -30,7 +34,7 @@ const pessoa = id => D.pessoas.get(id);
 const profs = () => [...D.pessoas.values()].filter(p => p.papel === 'profissional');
 
 async function recarregar() {
-  const [pe, po, of, av, se, sa, me, ag, avs] = await Promise.all([
+  const [pe, po, of, av, se, sa, me, ag, avs, anu] = await Promise.all([
     lerPerfis(),
     sb.from('posts').select('id,autor,texto,tipo,midia_url,criado,curtidas(usuario),comentarios(id,autor,texto,criado)').order('criado', { ascending: false }),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
@@ -40,6 +44,7 @@ async function recarregar() {
     U ? sb.from('mensagens').select('*').order('criado') : { data: [] },
     U ? sb.from('agenda').select('*').order('data') : { data: [] },
     sb.from('avisos').select('*').order('criado', { ascending: false }),
+    sb.from('anuncios').select('nome,imagem_url,link').order('publicada'),
   ]);
   const erro = [pe, po, of, av, se, sa, me, ag].find(r => r.error);
   if (erro) { avisar(traduz(erro.error)); return; }
@@ -50,6 +55,7 @@ async function recarregar() {
     coms: p.comentarios.sort((a, b) => a.criado.localeCompare(b.criado)).map(c => ({ ...c, nome: pessoa(c.autor)?.nome || 'Alguém' })) }));
   D.ofertas = of.data.filter(o => pessoa(o.profissional));
   D.avisos = avs.error ? [] : avs.data.filter(a => pessoa(a.autor)); // sem a fase 3 no banco, a tela segue sem avisos
+  D.anuncios = anu.error ? [] : anu.data; // idem, sem a fase 4
   D.avaliacoes = av.data;
   D.seguindo = se.data;
   D.salvos = new Set(sa.data.map(s => s.post));
@@ -112,7 +118,7 @@ const midiaHtml = (p, w, cls = '') => p.tipo === 'video'
 // ---------- barra de baixo (ordem do Lovable da parceira, contador do Figma) ----------
 const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['agenda', 'Agenda', 'calendar-days'],
   ['publicar', 'Publicar', 'plus'], ['chat', 'Chat', 'message-circle'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', pix: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
@@ -167,12 +173,15 @@ function postCard(p) {
 // Publicidade logo abaixo de Ofertas e Agenda: 2 banners baixos lado a lado, como na tela que a parceira montou (17/12 20:04).
 const linkPatro = u => /^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '';
 const imgPatro = u => /^img\/[\w.-]+$/.test(u || '') ? u : linkPatro(u);
-const faixaPatrocinadores = () => PATROCINADORES.length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="sr">Publicidade</h2>
-  <div class="grade-patro">${PATROCINADORES.map((x, i) => {
-    const rotulo = `Publicidade: ${x.nome}. ${x.frase || ''}`;
+// Anúncio pago (tabela anuncios) vem primeiro; os de js/patrocinadores.js só completam a fileira de 2.
+const patrocinadores = () => [...D.anuncios.map(a => ({ nome: a.nome, imagem: midiaSegura(a.imagem_url), link: a.link })), ...PATROCINADORES.slice(0, Math.max(0, 2 - D.anuncios.length))];
+const faixaPatrocinadores = () => patrocinadores().length ? `<section class="patrocinadas" aria-labelledby="t-patro"><h2 id="t-patro" class="sr">Publicidade</h2>
+  <div class="grade-patro">${patrocinadores().map((x, i) => {
+    const rotulo = `Publicidade: ${x.nome}. ${x.frase || ''}`.trim();
     const dentro = `${imgPatro(x.imagem) ? `<img src="${esc(imgPatro(x.imagem))}" alt="${esc(rotulo)}" width="380" height="170" loading="lazy">` : `<span class="patro-sem-img"><strong>${esc(x.nome)}</strong>${esc(x.frase || '')}</span>`}
       ${x.exemplo ? '<span class="patro-exemplo">Exemplo</span>' : ''}`;
     return linkPatro(x.link) ? `<a class="patro-card" href="${esc(linkPatro(x.link))}" target="_blank" rel="noopener sponsored">${dentro}</a>`
+      : !x.exemplo ? `<div class="patro-card">${dentro}</div>`
       : `<button type="button" class="patro-card" data-patro="${i}" aria-label="${esc(rotulo)}">${dentro}</button>`;
   }).join('')}</div></section>` : '';
 function telaFeed() {
@@ -510,12 +519,10 @@ const OPCOES_PUB = () => [
   ['notificacao', 'megaphone', 'Enviar notificação', `Notificar a todos · ${centavos(PRECOS.notificacao)}`, 'laranja'],
 ];
 // Oferta e notificação ficam fora dos planos: qualquer prestador, quantas vezes quiser (parceira 17/12 18:00).
-// shortcut: cobrança desligada, o R$ 2,00 é simulado; com o Mercado Pago ligado, o envio passa pela função "cobranca".
-const pagamentoAvulso = valor => `<h2 class="titulo-secao">Pagamento de ${centavos(valor)}</h2>
-  <div class="formas ${assina() ? 'formas-3' : ''}" role="radiogroup" aria-label="Forma de pagamento">
-    ${[['pix', 'qr-code', 'Pix', 'Na hora'], ...(assina() ? [['cadastrado', 'credit-card', 'Cartão cadastrado', 'O do seu plano']] : []), ['cartao', 'credit-card', 'Cartão novo', 'Crédito ou débito']]
-      .map(([f, i, t, s]) => `<button type="button" role="radio" aria-checked="${formaPag === f}" data-forma="${f}">${ic(i)}<strong>${t}</strong><small>${s}</small></button>`).join('')}</div>
-  <p class="nota-pag">Versão de teste: nada é cobrado ainda.</p>`;
+// Só saem com o Pix pago: o banco não deixa mais publicar direto (supabase/fase4-cobranca-21-12.sql).
+const pagamentoAvulso = (valor, oQue) => PIX_LIGADO
+  ? `<p class="nota-pag">Custa ${centavos(valor)}, pago por Pix. ${oQue} assim que o pagamento é confirmado.</p><button class="btn btn-grande" type="submit">${ic('qr-code')}Pagar ${centavos(valor)} com Pix</button>`
+  : `<p class="nota-pag">Vai custar ${centavos(valor)} por Pix. A cobrança ainda não está ligada nesta versão de teste, então por enquanto não dá para publicar.</p>`;
 let arquivoPub = null, previaPub = null; // arquivo escolhido na Nova Publicação
 function telaPublicar(tipo) {
   if (!U) return precisaEntrar('O que você quer publicar?', 'Entre na sua conta de profissional para publicar.');
@@ -534,13 +541,11 @@ function telaPublicar(tipo) {
       <label>Desconto<select name="desconto">${[10, 15, 20, 25, 30, 40, 50, 60, 70].map(n => `<option value="${n}" ${n === 30 ? 'selected' : ''}>${n}% de desconto</option>`).join('')}</select></label>
       <label>Descrição<textarea name="texto" rows="3" required maxlength="300" placeholder="O que está incluso na oferta"></textarea></label>
       <label>Quantos dias fica no ar<select name="dias">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${n === 7 ? 'selected' : ''}>${n} dia${n > 1 ? 's' : ''}${n === 7 ? ' (máximo)' : ''}</option>`).join('')}</select></label></div>
-      ${pagamentoAvulso(PRECOS.oferta)}
-      <button class="btn btn-grande" type="submit">Pagar ${centavos(PRECOS.oferta)} e publicar</button></form>`;
+      ${pagamentoAvulso(PRECOS.oferta, 'A oferta entra no ar')}</form>`;
   if (id === 'notificacao') return cabeca(nome, { voltar: '#publicar', sub: 'Chega em Notificações de todo mundo que usa o app' }) + `<form id="form-pub" class="form conteudo"><div class="cartao">
       <label>Mensagem<textarea name="texto" rows="3" required maxlength="300" placeholder="Ex.: Esta semana tenho horário livre para faxina no Centro"></textarea></label>
       ${escolher('Foto pequena (opcional)', 'image/*', 'A foto aparece pequena, à direita da mensagem.')}</div>
-      ${pagamentoAvulso(PRECOS.notificacao)}
-      <button class="btn btn-grande" type="submit">Pagar ${centavos(PRECOS.notificacao)} e notificar a todos</button></form>`;
+      ${pagamentoAvulso(PRECOS.notificacao, 'A notificação sai para todos')}</form>`;
   if (!assina()) return cabeca(nome, { voltar: '#publicar' }) + vazio('lock', 'Publicar no feed é para assinantes do Básico ou do Pro. No Grátis você tem perfil, aparece na busca e recebe orçamento pelo chat.', '<a class="btn" href="#planos">Ver planos</a>');
   // Nova Publicação, como no Figma dela
   return `<form id="form-pub" class="nova-pub"><header class="cabeca"><div class="cabeca-linha"><a class="cabeca-voltar" href="#publicar" aria-label="Voltar">${ic('arrow-left')}</a>
@@ -639,7 +644,7 @@ function telaPlanos() {
   const marca = v => v ? `<span class="tem">${ic('check')}<span class="sr">Tem</span></span>` : '<span class="nao-tem"><span aria-hidden="true">—</span><span class="sr">Não tem</span></span>';
   const ate = U?.plano_ate ? new Date(U.plano_ate).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }) : '';
   const botao = id => plano === id ? `<span class="plano-atual">${ic('badge-check')}Seu plano${ate ? ` até ${esc(ate)}` : ''}</span>`
-      + (ate && COBRANCA_LIGADA ? `<button class="btn btn-texto btn-mini" data-acao="assinar" data-plano="${id}">Renovar</button>` : '')
+      + (ate && PIX_LIGADO ? `<button class="btn btn-texto btn-mini" data-acao="assinar" data-plano="${id}">Renovar</button>` : '')
     : `<button class="btn ${id === 'pro' ? '' : 'btn-claro'}" data-acao="assinar" data-plano="${id}">Assinar</button>`;
   return cabeca('Planos', { voltar: '#perfil' }) + `<div class="conteudo"><p class="sub">No Grátis você tem perfil, aparece na busca e recebe orçamento pelo chat. Para aparecer no feed de quem ainda não te conhece, escolha um plano.</p>
     <table class="tabela-planos"><caption class="sr">Básico e Pro lado a lado</caption>
@@ -673,37 +678,100 @@ function telaAnunciar() {
       ${c.diasGratis ? `<div><dt>Primeiros ${c.diasGratis} dias no feed</dt><dd>Grátis</dd></div>` : ''}
       ${p.meses > 1 ? `<div><dt>Por mês</dt><dd>${centavos(p.porMes)}</dd></div><div><dt>Total dos ${p.meses} meses</dt><dd>${centavos(c.total)}</dd></div>`
         : `<div><dt>${c.vale ? '1º mês' : '1 mês'}</dt><dd>${centavos(c.primeiroMes)}${c.vale ? `<small>com o cupom (era ${centavos(p.porMes)})</small>` : ''}</dd></div>`}</dl></section>
-    <button class="btn btn-grande" data-acao="anunciar">${ic('megaphone')}Quero anunciar</button>
-    <p class="nota-pag">Versão de teste: nada é cobrado ainda.</p></div>`;
+    ${!PIX_LIGADO ? `<button class="btn btn-grande" data-acao="anunciar">${ic('megaphone')}Quero anunciar</button>
+    <p class="nota-pag">Versão de teste: nada é cobrado ainda.</p>`
+    : !U ? '<a class="btn btn-grande" href="#perfil">Entrar ou criar conta para anunciar</a>'
+    : `<form id="form-anuncio" class="form"><h2 class="titulo-secao">Seu banner</h2><div class="cartao">
+      <div class="pub-linha"><h3>Imagem</h3><label class="btn btn-mini">${ic('image')}Escolher<input class="sr" type="file" id="arquivo-pub" accept="image/*"></label></div>
+      ${previaPub ? `<img class="previa-banner" src="${previaPub}" alt="Prévia do banner">` : '<p class="vazio">Deitada, 760 por 340. O que passar disso é cortado.</p>'}
+      <label>Nome da loja<input name="nome" required minlength="2" maxlength="40" autocomplete="organization"></label>
+      <label>Site ou link do WhatsApp (opcional)<input name="link" type="url" maxlength="300" pattern="https://.+" title="Comece com https://" placeholder="https://"></label></div>
+      <p class="nota-pag">O banner entra no feed assim que o Pix é confirmado.</p>
+      <button class="btn btn-grande" type="submit">${ic('qr-code')}Pagar ${centavos(c.total)} com Pix</button></form>`}</div>`;
 }
-// Pix do plano pela função "cobranca"; o plano liga quando o Mercado Pago avisa a função (esta tela confere a cada 5 s).
-let pixAtual = null, esperaPix = null;
 function pagamentoPlano() {
   const preco = reais(PRECOS[querPlano]);
-  if (!COBRANCA_LIGADA) return '<p>A cobrança por Pix ainda não está ligada nesta versão de teste. Para testar o feed, a equipe do ServiçosJá libera o plano na sua conta.</p>';
+  if (!PIX_LIGADO) return '<p>A cobrança por Pix ainda não está ligada nesta versão de teste. Para testar o feed, a equipe do ServiçosJá libera o plano na sua conta.</p>';
   if (!U) return `<p>Entre na sua conta para assinar.</p><a class="btn" href="#perfil">Entrar ou criar conta</a>`;
-  if (pixAtual?.plano !== querPlano) return `<p>${preco} por 30 dias, pago por Pix. Não renova sozinho: quando acabar, você escolhe se paga de novo.</p>
-    <button class="btn" data-acao="gerar-pix">${ic('qr-code')}Gerar Pix de ${preco}</button>`;
-  return `<p>Abra o app do seu banco, escolha Pix e leia o QR Code ou cole o código.</p>
-    ${pixAtual.qr_code_base64 ? `<img class="pix-qr" src="data:image/png;base64,${esc(pixAtual.qr_code_base64)}" width="220" height="220" alt="QR Code do Pix de ${preco}">` : ''}
-    <label class="sr" for="pix-codigo">Código Pix copia e cola</label><textarea id="pix-codigo" class="pix-codigo" readonly rows="3">${esc(pixAtual.qr_code)}</textarea>
-    <button class="btn" data-acao="copiar-pix">${ic('qr-code')}Copiar código Pix</button>
-    <p class="nota-pag">Assim que o banco confirmar, o plano liga sozinho nesta tela.</p>`;
+  return `<p>${preco} por 30 dias, pago por Pix. Não renova sozinho: quando acabar, você escolhe se paga de novo.</p>
+    <button class="btn" data-acao="pix-plano">${ic('qr-code')}Gerar Pix de ${preco}</button>`;
 }
-async function gerarPix() {
+
+// ---------- Pix (planos, oferta, notificação e anúncio), pela função "cobranca" ----------
+// Quem libera é o servidor, quando o Mercado Pago confirma; esta tela só mostra o que está gravado na cobrança.
+const PIX_DE = { // produto -> nome, o que acontece ao pagar, para onde ir depois, de onde veio
+  basico: ['Plano Básico, 30 dias', 'Seu plano Básico está ativo.', '#planos', 'Ver meu plano', '#planos'],
+  pro: ['Plano Pro, 30 dias', 'Seu plano Pro está ativo.', '#planos', 'Ver meu plano', '#planos'],
+  oferta: ['Oferta da Semana', 'Sua oferta está no ar.', '#ofertas', 'Ver a oferta', '#publicar/oferta'],
+  notificacao: ['Notificação para todos', 'Sua notificação saiu para todo mundo.', '#notificacoes', 'Ver a notificação', '#publicar/notificacao'],
+  anuncio_1_mes: ['Anúncio de 1 mês', 'Seu banner está no feed.', '#feed', 'Ver no feed', '#anunciar'],
+  anuncio_6_meses: ['Anúncio de 6 meses', 'Seu banner está no feed.', '#feed', 'Ver no feed', '#anunciar'],
+};
+const GUARDA_PIX = 'servicosja-pix'; // o celular pode recarregar a página enquanto a pessoa está no app do banco
+let pix = null, esperaPix = null;
+try { pix = JSON.parse(sessionStorage.getItem(GUARDA_PIX)); } catch { /* sem armazenamento, segue sem */ }
+function mudarPix(novo) {
+  pix = novo;
+  try { pix && pix.estado !== 'gerando' ? sessionStorage.setItem(GUARDA_PIX, JSON.stringify(pix)) : sessionStorage.removeItem(GUARDA_PIX); } catch { /* idem */ }
+  if (location.hash === '#pix') render();
+}
+function telaPix() {
+  const titulo = 'Pagar com Pix';
+  if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para ver o pagamento.') : carregando(titulo);
+  if (!pix || pix.dono !== U.id) return cabeca(titulo, { voltar: '#perfil' }) + vazio('qr-code', 'Nenhum Pix aberto agora.', '<a class="btn" href="#publicar">Ir para Publicar</a>');
+  const [nome, feito, ver, verTxt, volta] = PIX_DE[pix.pedido.produto];
+  const fim = (icone, cls, h, txt, acoes) => cabeca(titulo, { voltar: volta, sub: nome }) + `<div class="conteudo pix-fim ${cls}" role="status">${ic(icone)}<h2>${h}</h2><p>${txt}</p>${acoes}</div>`;
+  const outro = `<button class="btn btn-grande" data-acao="pix-de-novo">${ic('rotate-ccw')}Gerar outro Pix</button>`, confere = '<button class="btn btn-texto" data-acao="pix-conferir">Já paguei, conferir de novo</button>';
+  if (pix.estado === 'gerando') return fim('qr-code', '', 'Gerando o seu Pix…', 'Leva alguns segundos.', '');
+  if (pix.estado === 'erro') return fim('x', 'pix-ruim', 'O Pix não saiu', `${esc(pix.erro)} Nada foi cobrado.`, `<button class="btn btn-grande" data-acao="pix-de-novo">${ic('rotate-ccw')}Tentar de novo</button>${pix.anterior ? '<button class="btn btn-claro btn-grande" data-acao="pix-anterior">Voltar ao Pix aberto</button>' : ''}<a class="btn btn-texto" href="${volta}">Voltar e corrigir</a>`);
+  if (pix.estado === 'paga') return fim('circle-check', 'pix-bom', 'Pagamento confirmado', feito, `<a class="btn btn-grande" href="${ver}">${verTxt}</a>`);
+  if (pix.estado === 'vencida') return fim('clock', 'pix-ruim', 'Este Pix venceu', 'O código antigo não vale mais. Gere outro para continuar.', outro + confere);
+  if (pix.estado === 'estornada') return fim('rotate-ccw', 'pix-ruim', 'Pagamento devolvido', 'O valor voltou para quem pagou e o que foi comprado saiu do ar.', outro);
+  return cabeca(titulo, { voltar: volta, sub: nome }) + `<div class="conteudo pix">
+    <p class="pix-valor"><strong>${centavos(pix.valor)}</strong><span>Vale até ${horaDe(pix.vence)}</span></p>
+    <button class="btn btn-grande" data-acao="copiar-pix">${ic('qr-code')}Copiar código Pix</button>
+    <p>No app do seu banco, escolha <b>Pix copia e cola</b> e cole o código. Depois volte aqui.</p>
+    <p class="pix-espera" role="status"><span class="pix-ponto" aria-hidden="true"></span>Esperando o pagamento. Esta tela muda sozinha.</p>
+    <div class="cartao pix-outro">${pix.qr_code_base64 ? `<h2 class="titulo-secao">Ou pague pelo QR Code</h2><p>Leia com o app do banco em outro celular.</p>
+      <img class="pix-qr" src="data:image/png;base64,${esc(pix.qr_code_base64)}" width="220" height="220" alt="QR Code do Pix de ${centavos(pix.valor)}">` : ''}
+      <label for="pix-codigo">Código Pix</label><textarea id="pix-codigo" class="pix-codigo" readonly rows="3">${esc(pix.qr_code)}</textarea></div>
+    <button class="btn btn-texto" data-acao="pix-conferir">Já paguei, conferir agora</button></div>`;
+}
+// Recado em português que a função mandou; sem resposta dela, a culpa é da rede.
+const erroDaFuncao = async e => (await e?.context?.json?.().catch(() => null))?.erro || 'Confira a internet.';
+async function gerarPix(pedido) {
   if (!U) { location.hash = '#perfil'; return; }
-  const plano = querPlano, ateAntes = U.plano_ate;
-  const { data, error } = await sb.functions.invoke('cobranca/pix', { body: { plano } });
-  if (error || !data?.qr_code) return avisar('Não deu para gerar o Pix agora. Tente de novo em instantes.');
-  pixAtual = { plano, ...data }; render();
-  clearInterval(esperaPix);
-  esperaPix = setInterval(async () => {
-    if (!pixAtual || !U || location.hash !== '#planos') { clearInterval(esperaPix); return; }
-    const novo = await quemEsta();
-    if (novo?.plano_ate && novo.plano_ate !== ateAntes) {
-      clearInterval(esperaPix); U = novo; pixAtual = null; querPlano = null;
-      await atualizar(); avisar(`Pagamento confirmado. Plano ${NOME_PLANO[U.plano]} ativo.`);
-    }
+  const dono = U.id, anterior = pix?.estado === 'aguardando' ? pix : pix?.anterior; // erro ao gerar outro não perde o Pix ainda aberto
+  mudarPix({ estado: 'gerando', dono, pedido }); location.hash = '#pix';
+  const { data, error } = await sb.functions.invoke('cobranca/pix', { body: pedido });
+  if (U?.id !== dono) return; // saiu da conta no meio
+  if (error || !data?.qr_code) return mudarPix({ estado: 'erro', dono, pedido, anterior, erro: await erroDaFuncao(error) });
+  querPlano = null;
+  mudarPix({ ...data, estado: 'aguardando', dono, pedido });
+}
+async function chegouPix(status) {
+  if (!pix || status === pix.estado || !['paga', 'vencida', 'estornada'].includes(status)) return;
+  mudarPix({ ...pix, estado: status });
+  if (status === 'paga') { U = await quemEsta() ?? U; await atualizar(); }
+}
+// Pergunta ao Mercado Pago pela função (o aviso pode atrasar ou o Pix pode ter vencido).
+async function conferirPix(calado) {
+  const id = pix?.id; if (!id) return;
+  const { data, error } = await sb.functions.invoke('cobranca/conferir', { body: { id } });
+  if (pix?.id !== id) return;
+  if (error) return calado || avisar(`Não deu para conferir. ${await erroDaFuncao(error)}`);
+  await chegouPix(data.status);
+  return data.status;
+}
+function esperarPix() { // lê a cobrança a cada 5 s enquanto a tela está aberta; a cada 30 s pergunta ao Mercado Pago (aviso perdido)
+  let voltas = 0;
+  esperaPix ??= setInterval(async () => {
+    if (location.hash !== '#pix' || pix?.estado !== 'aguardando' || pix.dono !== U?.id) { clearInterval(esperaPix); esperaPix = null; return; }
+    const { id, vence } = pix;
+    if (new Date(vence) < new Date()) { if (await conferirPix() === 'aguardando' && pix?.id === id) await chegouPix('vencida'); return; }
+    if (++voltas % 6 === 0) { await conferirPix(true); return; }
+    const { data } = await sb.from('cobrancas').select('status').eq('id', id).maybeSingle();
+    if (pix?.id === id) await chegouPix(data?.status);
   }, 5000);
 }
 
@@ -775,12 +843,12 @@ function render() {
   const telas = {
     feed: telaFeed, reels: telaReels, ofertas: telaOfertas, servicos: () => telaServicos(arg), prof: () => telaProf(arg),
     chat: () => arg ? telaChat(arg) : telaChatLista(), pagar: () => telaPagar(arg), agenda: telaAgenda,
-    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, planos: telaPlanos, anunciar: telaAnunciar, painel: telaPainel,
+    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, pix: telaPix, planos: telaPlanos, anunciar: telaAnunciar, painel: telaPainel,
     termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
   };
   const n = telas[nome] ? nome : 'feed';
   if (U?.semPerfil && n !== 'perfil') { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
-  if (n !== 'publicar' && previaPub) { URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; }
+  if (n !== 'publicar' && n !== 'anunciar' && previaPub) { URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; }
   document.body.dataset.tela = n;
   const tela = $('#tela');
   const mesma = render.ultima === location.hash;
@@ -805,6 +873,7 @@ function render() {
   if (!mesma && n === 'servicos' && !arg && q.get('buscar')) $('#busca')?.focus();
   render.ultima = location.hash;
   pintarAudio();
+  if (n === 'pix') esperarPix();
   if (D.pronto && (n === 'feed' || n === 'reels')) registrarEntregas();
   if (D.pronto && n === 'prof' && arg) registrarVisita(arg);
 }
@@ -850,7 +919,6 @@ document.addEventListener('click', e => {
     await atualizar(); avisar('Serviço desmarcado.');
   });
   else if (d.planoAnuncio) { planoAnuncio = d.planoAnuncio; render(); }
-  // shortcut: cobrança do anúncio não existe ainda (COBRANCA_LIGADA=false); quando ligar, este botão abre o Pix do plano escolhido.
   else if (d.acao === 'anunciar') avisar('Versão de teste: a cobrança ainda não está ligada. A equipe do ServiçosJá coloca o seu anúncio no ar.');
   else if (d.patro) avisar('Este é um exemplo. Aqui entra o site ou o WhatsApp do patrocinador.');
   else if (d.acao === 'voltar') history.length > 1 ? history.back() : (location.hash = '#feed');
@@ -860,10 +928,13 @@ document.addEventListener('click', e => {
   else if (d.acao === 'grav-enviar') umPorVez(enviarAudio);
   else if (d.audio) tocarAudio(b);
   else if (d.acao === 'assinar') { querPlano = d.plano; render(); $('.pagamento')?.scrollIntoView({ block: 'center' }); }
-  else if (d.acao === 'gerar-pix') umPorVez(gerarPix);
-  else if (d.acao === 'copiar-pix') navigator.clipboard?.writeText(pixAtual?.qr_code || '').then(() => avisar('Código Pix copiado. Cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
+  else if (d.acao === 'pix-plano') umPorVez(() => gerarPix({ produto: querPlano }));
+  else if (d.acao === 'pix-de-novo') umPorVez(() => gerarPix(pix.pedido));
+  else if (d.acao === 'pix-anterior') mudarPix(pix.anterior);
+  else if (d.acao === 'pix-conferir') umPorVez(async () => { if (['aguardando', 'vencida'].includes(await conferirPix())) avisar('O pagamento ainda não apareceu. Confira no app do banco.'); });
+  else if (d.acao === 'copiar-pix') (navigator.clipboard?.writeText(pix.qr_code) ?? Promise.reject()).then(() => avisar('Código copiado. Agora cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
   else if (d.acao === 'ag-abrir') { agAberta = !agAberta; render(); }
-  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); pixAtual = null; await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
+  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
 });
 
 document.addEventListener('input', e => {
@@ -923,6 +994,14 @@ document.addEventListener('submit', e => {
       cupomAnuncio = acharCupom(v.cupom, CUPONS);
       cupomErro = cupomAnuncio ? '' : t(v.cupom) ? 'Cupom não encontrado. Confira as letras e os números.' : 'Digite o código do cupom.';
       render();
+    } else if (f.id === 'form-anuncio') {
+      const link = t(v.link);
+      if (!arquivoPub?.type.startsWith('image/')) return avisar('Escolha a imagem do banner.');
+      if (t(v.nome).length < 2) return avisar('Escreva o nome da loja.');
+      if (link && !linkPatro(link)) return avisar('O link precisa começar com https://');
+      const m = await subirMidia(await reduzirFoto(arquivoPub, 1520).catch(() => arquivoPub)); if (!m) return;
+      const plano = PLANOS_ANUNCIO.find(x => x.id === planoAnuncio), vale = contaAnuncio(plano, cupomAnuncio).vale;
+      await gerarPix({ produto: plano.id === 'mes' ? 'anuncio_1_mes' : 'anuncio_6_meses', ...(vale && { cupom: cupomAnuncio.codigo }), dados: { nome: t(v.nome), link, imagem_url: m.url } });
     } else if (f.id === 'form-chat') {
       const texto = t(v.msg); if (!texto) return;
       f.setAttribute('data-limpar', '');
@@ -973,23 +1052,19 @@ document.addEventListener('submit', e => {
       await atualizar(); avisar('Obrigado pela avaliação.');
     } else if (f.id === 'form-pub') {
       const tipo = location.hash.split('/')[1];
+      if (['oferta', 'notificacao'].includes(tipo) && !PIX_LIGADO) return; // Enter no campo envia mesmo sem botão
       if (tipo === 'oferta') {
         const desconto = Number(v.desconto), dias = Number(v.dias);
         if (!t(v.titulo) || !t(v.texto)) return avisar('Preencha o nome e a descrição da oferta.');
         if (!(desconto >= 1 && desconto <= 99) || !(dias >= 1 && dias <= 7)) return avisar('Escolha o desconto e os dias.');
         const m = arquivoPub ? await subirMidia(arquivoPub) : null;
         if (arquivoPub && !m) return;
-        const { error } = await sb.from('ofertas').insert({ profissional: U.id, titulo: t(v.titulo), texto: t(v.texto), desconto, dias, preco: null,
-          midia_url: m?.url ?? null, midia_tipo: m?.video ? 'video' : 'foto' });
-        if (error) return avisar(traduz(error));
-        await atualizar(); location.hash = '#ofertas'; avisar(`Oferta publicada por ${dias} dia${dias > 1 ? 's' : ''}. Pagamento simulado.`);
+        await gerarPix({ produto: 'oferta', dados: { titulo: t(v.titulo), texto: t(v.texto), desconto, dias, midia_url: m?.url ?? null, midia_tipo: m?.video ? 'video' : 'foto' } });
       } else if (tipo === 'notificacao') {
         if (!t(v.texto)) return avisar('Escreva a mensagem da notificação.');
         const m = arquivoPub ? await subirMidia(await reduzirFoto(arquivoPub, 256).catch(() => arquivoPub)) : null;
         if (arquivoPub && !m) return;
-        const { error } = await sb.from('avisos').insert({ autor: U.id, texto: t(v.texto), foto_url: m?.url ?? null });
-        if (error) return avisar(traduz(error));
-        await atualizar(); location.hash = '#notificacoes'; avisar('Notificação enviada a todos. Pagamento simulado.');
+        await gerarPix({ produto: 'notificacao', dados: { texto: t(v.texto), foto_url: m?.url ?? null } });
       } else {
         if (!t(v.texto)) return avisar('Escreva uma legenda para sua publicação.');
         if (!arquivoPub) return avisar(`Escolha ${tipo === 'video' ? 'o vídeo' : 'a foto'}.`);

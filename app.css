@@ -651,9 +651,6 @@ body[data-tela="reels"] .menu { display: none; }
 .painel-nomes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
 .painel-nomes a { display: flex; align-items: center; gap: var(--space-xs); min-height: 44px; text-decoration: none; font-weight: 600; }
 .painel-post .seta { flex: none; }
-.formas-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.formas-3 button { min-height: 88px; padding: var(--space-sm); }
-.formas-3 strong { font-size: var(--text-sm); }
 .oferta-desconto { right: auto; width: max-content; justify-self: start; }
 .oferta-autor .logo, .oferta-autor .retrato { flex: none; width: 28px; height: 28px; }
 
@@ -686,3 +683,24 @@ body[data-tela="reels"] .menu { display: none; }
 .cupom-ok { color: var(--color-good-ink); }
 .cupom-erro { color: var(--color-bad-ink); }
 .cupom-aviso { color: var(--color-oferta-ink); }
+
+/* ---------- Pix (21/12/2026) ---------- */
+.pix, .pix-fim { display: flex; flex-direction: column; gap: var(--space-md); }
+.pix p, .pix-fim p { margin: 0; color: var(--color-ink-2); }
+.pix-valor { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-xs); }
+.pix-valor strong { font-size: 2rem; font-weight: 800; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.pix-espera { display: flex; align-items: center; gap: var(--space-sm); font-weight: 600; }
+.pix-ponto { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--color-brand); animation: pix-pulsa 1.6s var(--ease-in-out) infinite; }
+@keyframes pix-pulsa { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .pix-ponto { animation: none; } }
+.pix-outro { display: flex; flex-direction: column; gap: var(--space-sm); }
+.pix-outro .titulo-secao { margin: 0; }
+.pix-outro label { font-weight: 600; }
+.pix-fim { align-items: center; text-align: center; padding-top: var(--space-2xl); }
+.pix-fim > .ic { width: 64px; height: 64px; color: var(--color-brand); }
+.pix-fim h2 { margin: 0; font-size: var(--text-xl); }
+.pix-bom > .ic { color: var(--color-good-ink); }
+.pix-ruim > .ic { color: var(--color-bad-ink); }
+.previa-banner { width: 100%; aspect-ratio: 380 / 170; object-fit: cover; border-radius: var(--radius-md); }
+/* "Escolher" dentro de um formulário herdava a coluna e a cor do rótulo (texto escuro no botão azul). */
+.form label.btn { flex-direction: row; align-items: center; color: var(--color-brand-ink); }
