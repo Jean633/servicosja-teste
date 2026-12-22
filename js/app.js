@@ -672,7 +672,7 @@ function telaAnunciar() {
       <button class="btn btn-mini" type="submit">Aplicar</button></form>
     <p id="cupom-msg" class="cupom-msg ${cupomErro ? 'cupom-erro' : !cupomAnuncio ? '' : c.vale ? 'cupom-ok' : 'cupom-aviso'}" role="${cupomErro ? 'alert' : 'status'}">${cupomErro
       ? `${ic('x')}${esc(cupomErro)}` : !cupomAnuncio ? ''
-      : c.vale ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${c.diasGratis} dias grátis no feed e ${Math.round(cupomAnuncio.desconto * 100)}&nbsp;% de desconto no 1º mês.`
+      : c.vale ? `${ic('check')}Cupom ${esc(cupomAnuncio.codigo)}: ${c.diasGratis} dias grátis no feed e ${cupomAnuncio.preco != null ? `1º mês por ${centavos(c.primeiroMes)}` : `${Math.round(cupomAnuncio.desconto * 100)}&nbsp;% de desconto no 1º mês`}.`
       : `${ic('tag')}O cupom ${esc(cupomAnuncio.codigo)} vale só no plano de 1 mês.`}</p>
     <section class="cartao divisao" aria-labelledby="t-anuncio"><h2 id="t-anuncio" class="titulo-secao">Quanto você paga</h2><dl>
       ${c.diasGratis ? `<div><dt>Primeiros ${c.diasGratis} dias no feed</dt><dd>Grátis</dd></div>` : ''}

@@ -21,4 +21,5 @@ export const PLANOS_ANUNCIO = [
 // Cupom que a parceira manda a quem quiser (20/12 12:02 a 12:05): quem usa ganha os dias grátis no feed e o desconto,
 // só nos planos da lista (o de 6 meses fica fora). Sem cupom, preço cheio e sem dias grátis. Para trocar o código, mude aqui e publique.
 // Aqui é só o que a tela mostra: quem confere cupom e preço é o servidor (supabase/functions/cobranca/catalogo.js); mude nos dois, o npm test compara.
-export const CUPONS = { BEMVINDO30: { desconto: 0.30, diasGratis: 7, planos: ['mes'] } };
+// TESTEPIX1 (22/12): teste do Pix, 1º mês a R$ 1,00. O servidor só aceita na conta de quem testa; nas outras, recusa.
+export const CUPONS = { BEMVINDO30: { desconto: 0.30, diasGratis: 7, planos: ['mes'] }, TESTEPIX1: { preco: 1.00, diasGratis: 7, planos: ['mes'] } };
