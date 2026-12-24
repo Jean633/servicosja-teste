@@ -57,6 +57,15 @@ export function whatsappDe(txt) {
   const n = d.length <= 11 ? '55' + d : d;
   return /^55[1-9][0-9][0-9]{8,9}$/.test(n) ? n : null;
 }
+// Bolinhas do alto do feed: uma por pessoa. Recebe do mais novo ao mais velho; dentro da pessoa sai do mais velho ao mais novo, e
+// "comeco" é o primeiro que ainda não foi visto. Quem tem story novo vem antes; depois, quem postou por último.
+export function rodaDeStories(stories, vistos) {
+  const roda = new Map();
+  for (const s of stories) roda.has(s.autor) ? roda.get(s.autor).unshift(s) : roda.set(s.autor, [s]);
+  return [...roda].map(([autor, itens]) => { const n = itens.findIndex(s => !vistos.has(s.id)); return { autor, itens, novo: n >= 0, comeco: Math.max(0, n) }; })
+    .sort((a, b) => b.novo - a.novo);
+}
+
 export const linkWhatsapp = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
 
 // Markdown simples dos termos (## título, parágrafo, "- " lista, **negrito**) em HTML, com o texto escapado antes.

@@ -101,7 +101,7 @@ export async function apagarConta(id) {
   const passo = async pedido => { const { data, error } = await pedido; if (error) throw error; return data; };
   try {
     await passo(sb.rpc('apagar_meus_dados'));
-    for (const balde of ['fotos', 'audios', 'conversas']) {
+    for (const balde of ['fotos', 'audios', 'conversas', 'stories']) {
       for (let arqs; (arqs = await passo(sb.storage.from(balde).list(id, { limit: 100 }))).length;) {
         if (!(await passo(sb.storage.from(balde).remove(arqs.map(a => `${id}/${a.name}`)))).length) throw new Error('arquivos');
       }

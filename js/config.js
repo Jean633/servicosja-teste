@@ -8,4 +8,8 @@ export const COBRANCA_LIGADA = false;
 // "Esqueci a senha" (link na tela de entrar e a rota #esqueci). Liga só depois de configurar no Supabase o e-mail de envio (Authentication > Emails >
 // SMTP Settings) e o endereço de volta (URL Configuration > Redirect URLs); sem isso a pessoa pede e nada chega.
 export const SENHA_POR_EMAIL = false;
+// Aviso no celular com o app fechado (tela Configurações > Avisos no celular). Liga só depois de criar o par de chaves e publicar a função "aviso":
+// passo a passo em supabase/functions/aviso/LEIA-ME.md. Aqui entra só a chave pública; a privada nunca sai do Supabase.
+export const AVISO_NO_CELULAR = false;
+export const CHAVE_PUBLICA_DO_AVISO = '';
 export const SUPABASE_CHAVE = 'sb_publishable_0kcWcyRhM7itRiMv9z56rw_wrSEP_lR';

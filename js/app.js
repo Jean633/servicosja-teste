@@ -1,10 +1,12 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS } from './dados.js';
-import { pesoDestaque, sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto } from './logica.js';
+import { pesoDestaque, sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2, voltaDaSenha, pedirSenha, trocarSenha, apagarConta } from './conta.js';
-import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL } from './config.js';
+import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVelocidade } from './video.js';
 import { ligarGestos } from './gestos.js';
+import { ligarStories, cuidarStories } from './stories.js';
+import { estadoDoAviso, ligarAviso, desligarAviso, renovarAviso, avisarNoCelular, ouvirAviso } from './aviso.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -29,7 +31,7 @@ const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // Posts vêm aos poucos (posts_pagina, em supabase/fase5-rede-social-24-12.sql) e trazem as pessoas que aparecem neles.
 // shortcut: perfis (para a busca), avaliações e seguidores ainda vêm de uma vez; o Supabase devolve até 1.000 linhas de cada, depois disso paginar.
 const D = { pessoas: new Map(), posts: new Map(), listas: new Map(), nov: { comentarios: [], curtidas: [], posts: new Map() }, escondidos: new Set(), bloqueados: null,
-  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), pronto: false, sessaoLida: false };
+  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
@@ -97,14 +99,14 @@ async function assinar(balde, paths, mapa) {
 function esquecerOutraConta() {
   if (dono === U?.id) return;
   dono = U?.id; assinado = 0; limparPainel();
-  [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl].forEach(x => x.clear());
-  Object.assign(D, { msgs: [], agenda: [], avisos: [], salvos: new Set(), bloqueados: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
+  [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl, D.storyUrl].forEach(x => x.clear());
+  Object.assign(D, { msgs: [], agenda: [], avisos: [], stories: [], salvos: new Set(), bloqueados: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
 }
 async function recarregar(ordemNova) {
   esquecerOutraConta(); const quem = dono;
   if (Date.now() - assinado > 20 * 3600e3) { assinado = Date.now(); D.audioUrl.clear(); D.midiaUrl.clear(); }
   const [n, arg] = rotaAtual();
-  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, ...lis] = await Promise.all([
+  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, ...lis] = await Promise.all([
     lerPerfis(),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
@@ -116,6 +118,7 @@ async function recarregar(ordemNova) {
     sb.from('anuncios').select('nome,imagem_url,link').order('publicada'),
     U ? sb.rpc('novidades') : { data: { comentarios: [], curtidas: [], posts: [], pessoas: [] } },
     U && n === 'config' && arg === 'bloqueados' ? sb.rpc('meus_bloqueios') : { data: null },
+    U ? sb.rpc('stories_agora') : { data: [] },
     ...listasDaTela().map(ch => lerLista(ch, { nova: ordemNova || (D.listas.get(ch)?.velha && window.scrollY < 100) })),
   ]);
   if (quem !== U?.id) return; // a leitura era de quem saiu; a de quem entrou já está na fila
@@ -136,10 +139,12 @@ async function recarregar(ordemNova) {
   D.seguindo = se.data;
   D.salvos = new Set(sa.data.map(s => s.post));
   D.msgs = me.data.filter(m => pessoa(m.de) && pessoa(m.para));
+  if (sto.data) D.stories = sto.data.filter(s => pessoa(s.autor)).map(s => ({ ...s, vence: Date.now() + s.resta * 1000 })); // falhou: fica o que já tinha
   D.agenda = ag.data;
   // Link assinado já pronto: no iPhone o áudio só toca se o play sair direto do toque, sem esperar a rede.
   await Promise.all([assinar('audios', D.msgs.filter(m => m.tipo === 'audio').map(m => m.audio_path), D.audioUrl),
-    assinar('conversas', D.msgs.filter(m => m.midia_path).map(m => m.midia_path), D.midiaUrl)]);
+    assinar('conversas', D.msgs.filter(m => m.midia_path).map(m => m.midia_path), D.midiaUrl),
+    ...D.stories.filter(s => D.msgs.some(m => m.story === s.id)).map(linkDoStory)]);
   if (U && planoVale(U) === 'pro' && n === 'painel') await lerPainel();
   D.pronto = quem === U?.id;
 }
@@ -193,7 +198,7 @@ const midiaHtml = (p, w, cls = '', extra = '') => p.tipo === 'video'
 // ---------- barra de baixo com 5 botões; chat e sino ficam no alto do feed, com o contador do Figma da parceira ----------
 const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['publicar', 'Publicar', 'plus'],
   ['agenda', 'Agenda', 'calendar-days'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', post: 'feed', esqueci: 'perfil', 'nova-senha': 'perfil', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', post: 'feed', story: 'feed', esqueci: 'perfil', 'nova-senha': 'perfil', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
@@ -295,6 +300,7 @@ function telaFeed() {
   const posts = postsDe('feed');
   return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><nav class="topo-ics" aria-label="Conversas e avisos">${botaoTopo('chat', 'Chat', 'message-circle', chatNaoLidas())}${botaoTopo('notificacoes', 'Notificações', 'bell', notifNovas())}</nav></header>
     <div class="puxar" aria-hidden="true">${ic('rotate-ccw')}</div>
+    ${faixaStories()}
     <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissão...</span></a></div>
     <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas">${ic('tag', 'atalho-ic')}<span><strong>Ofertas</strong><small>Descontos especiais</small></span>${ic('chevron-right', 'atalho-seta')}</a>
       <a class="atalho atalho-agenda" href="#agenda">${ic('calendar-days', 'atalho-ic')}<span><strong>Agenda</strong><small>Seus agendamentos</small></span>${ic('chevron-right', 'atalho-seta')}</a></div>
@@ -303,6 +309,99 @@ function telaFeed() {
       ${!D.listas.has('feed') ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') + (botaoMais('feed') || '<p class="fim-feed">Você já viu tudo por aqui.</p>')
         : vazio('image', 'Ainda não há publicações. Os profissionais assinantes mostram o trabalho aqui.', '<a class="btn" href="#servicos">Procurar profissional</a>')}</section>`;
 }
+
+// ---------- stories de 24 horas (itens 31 e 32) ----------
+// O banco só entrega os que estão no ar e de quem a pessoa enxerga. O que já foi visto fica guardado só neste aparelho.
+const VISTOS = 'servicosja-stories-vistos';
+let vistos = new Set();
+try { vistos = new Set(JSON.parse(localStorage.getItem(VISTOS) || '[]')); } catch { /* aba privada: vale até fechar */ }
+function storyVisto(s) {
+  if (vistos.has(s.id)) return;
+  vistos = new Set([...D.stories.map(x => x.id).filter(id => vistos.has(id)), s.id]); // esquece os que já saíram do ar
+  try { localStorage.setItem(VISTOS, JSON.stringify([...vistos])); } catch { /* idem */ }
+}
+const storiesNoAr = () => D.stories.filter(s => s.vence > Date.now());
+const roda = () => rodaDeStories(storiesNoAr(), vistos);
+// O arquivo é privado: o link assinado vence junto com o story.
+async function linkDoStory(s) {
+  if (!D.storyUrl.has(s.id)) {
+    const { data } = await sb.storage.from('stories').createSignedUrl(s.midia_path, Math.max(1, Math.floor((s.vence - Date.now()) / 1000)));
+    if (data) D.storyUrl.set(s.id, data.signedUrl);
+  }
+  return D.storyUrl.get(s.id);
+}
+const escolherArquivoStory = rotulo => `<input class="sr arquivo-story" type="file" accept="image/*,video/*" aria-label="${rotulo}">`;
+function faixaStories() {
+  const todos = roda(), meu = todos.find(r => r.autor === U?.id);
+  const bolinha = (r, nome) => `<a class="bolinha ${r.novo ? 'bolinha-nova' : ''}" href="#story/${esc(r.autor)}" aria-label="${r.autor === U.id ? 'Ver seu story' : `Story de ${esc(pessoa(r.autor).nome)}${r.novo ? ', novo' : ', já visto'}`}">${retrato(pessoa(r.autor), 54)}</a><span class="bolinha-nome" aria-hidden="true">${nome}</span>`;
+  const seu = meu ? `<li>${bolinha(meu, 'Seu story')}<label class="bolinha-mais">${ic('plus')}${escolherArquivoStory('Postar outro story')}</label></li>`
+    : `<li>${U && !U.semPerfil ? `<label class="bolinha bolinha-vazia">${ic('plus')}${escolherArquivoStory('Postar seu story')}</label>` : `<button type="button" class="bolinha bolinha-vazia" data-acao="story-entrar" aria-label="Postar seu story">${ic('plus')}</button>`}<span class="bolinha-nome" aria-hidden="true">Seu story</span></li>`;
+  return `<ul class="stories" aria-label="Stories">${seu}${todos.filter(r => r !== meu).map(r => `<li>${bolinha(r, esc(pessoa(r.autor).nome.split(' ')[0]))}</li>`).join('')}</ul>`;
+}
+let antesDoStory = '#feed'; // Fechar volta para a tela de onde o story abriu (feed ou conversa)
+// Quem foi tocado primeiro e, em seguida, quem vem depois dele na fileira. O próprio story e o aberto pelo chat tocam sozinhos.
+function filaDeStories(autor, id) {
+  const todos = roda(), n = todos.findIndex(r => r.autor === autor); if (n < 0) return [];
+  const um = id && todos[n].itens.findIndex(s => s.id === id);
+  if (id) return um < 0 ? [] : [{ ...todos[n], comeco: um }];
+  return autor === U.id ? [{ ...todos[n], comeco: 0 }] : todos.slice(n).filter(r => r.autor !== U.id);
+}
+function telaStory(autor) {
+  const id = rotaAtual()[2].get('s'), quadro = '<div class="story" id="story" data-fixo></div>';
+  if (!U) return D.sessaoLida ? precisaEntrar('Story', 'Entre na sua conta para ver os stories.') : carregando('Story');
+  if ($('#story') && render.ultima === location.hash) return quadro; // já aberto: quem cuida é js/stories.js
+  if (!D.pronto) return carregando('Story', esc(antesDoStory));
+  return filaDeStories(autor, id).length ? quadro : cabeca('Story', { voltar: esc(antesDoStory) }) + vazio('clock', 'Este story não está mais no ar. Cada story fica 24 horas.', '<a class="btn" href="#feed">Ver o feed</a>');
+}
+function quadroStory(itens, i) {
+  const s = itens[i], a = pessoa(s.autor), meu = s.autor === U.id, nome = esc(a.nome.split(' ')[0]);
+  return `<div class="story-midia"><span class="story-espera">Carregando…</span><p class="story-falha">Não deu para abrir este story. Toque para passar.</p><span class="story-tocar" aria-hidden="true">${ic('play')}</span></div>
+    <button type="button" class="story-passa" data-passa="-1" aria-label="Story anterior"></button><button type="button" class="story-passa" data-passa="1" aria-label="Próximo story"></button>
+    <div class="story-topo"><div class="story-barras" role="img" aria-label="Story ${i + 1} de ${itens.length}">${itens.map((_, k) => `<i class="${k < i ? 'foi' : k === i ? 'agora' : ''}"></i>`).join('')}</div>
+      <div class="story-linha"><a class="story-quem" href="${meu ? '#perfil' : `#prof/${esc(s.autor)}`}">${retrato(a, 36)}<span><strong>${meu ? 'Seu story' : esc(a.nome)}</strong><small>há ${esc(quando(s.criado))}</small></span></a>
+        ${s.tipo === 'video' ? `<button type="button" class="story-bt" data-som="${player.som ? 'ligado' : 'desligado'}" aria-label="${player.som ? 'Tirar som' : 'Ligar som'}">${ic('volume-2')}${ic('volume-x')}</button>` : ''}
+        ${meu ? '' : `<button type="button" class="story-bt" data-menu-story="${esc(s.id)}" aria-haspopup="dialog" aria-label="Mais opções do story">${ic('ellipsis-vertical')}</button>`}
+        <button type="button" class="story-bt" data-acao="fechar-story" aria-label="Fechar">${ic('x')}</button></div></div>
+    <div class="story-pe">${meu ? `<p>Sai do ar às ${esc(horaDe(s.vence))}</p><button type="button" class="btn btn-mini story-apagar" data-apagar-story="${esc(s.id)}">${ic('trash-2')}Apagar</button>`
+      : `<form id="form-story" class="story-form" data-story="${esc(s.id)}" data-para="${esc(s.autor)}"><label class="sr" for="resposta-story">Responder a ${nome}</label><input id="resposta-story" name="texto" autocomplete="off" maxlength="2000" enterkeyhint="send" placeholder="Responder a ${nome}…"><button class="btn btn-redondo" type="submit" aria-label="Enviar resposta">${ic('send')}</button></form>`}</div>`;
+}
+ligarStories({ fila: filaDeStories, quadro: quadroStory, link: linkDoStory, visto: storyVisto, noAr: s => storiesNoAr().some(x => x.id === s.id), fechar: () => location.replace(antesDoStory) });
+// A pessoa vê a foto ou o vídeo antes de postar.
+const STORY_SEG = 60;
+function escolherStory(f) {
+  if (!comConta()) return;
+  if (!/^(image|video)\//.test(f.type)) return avisar('Escolha uma foto ou um vídeo.');
+  if (f.size > LIMITE_ARQUIVO) return avisar('Arquivo grande demais: até 20 MB.');
+  const url = URL.createObjectURL(f); anexo = { f, url };
+  abrirFolha('Seu story', `${previaAnexo(f, url)}<p class="folha-txt">Quem tem conta no ServiçosJá vê por 24 horas. Depois some sozinho.</p>
+    <button type="button" class="btn btn-grande" data-acao="postar-story">${ic('circle-plus')}Postar story</button>`);
+}
+async function postarStory() {
+  const a = anexo, v = $('#folha video'); if (!a) return;
+  if (v && !v.duration) await new Promise(r => { v.onloadedmetadata = v.onerror = r; setTimeout(r, 5000); v.load(); }); // o iPhone pode ainda não ter lido
+  if (a !== anexo) return; // fechou a prévia enquanto lia
+  const dur = v?.duration; fecharFolha();
+  if (v && !Number.isFinite(dur)) return avisar('Não deu para ler este vídeo. Escolha outro.');
+  if (dur > STORY_SEG + 1) return avisar(`O vídeo do story vai até ${STORY_SEG} segundos. Este tem ${Math.round(dur)}.`);
+  avisar('Enviando…');
+  const video = a.f.type.startsWith('video/'), arq = video ? a.f : await reduzirFoto(a.f, 1600).catch(() => a.f), balde = sb.storage.from('stories');
+  const path = `${U.id}/${Date.now()}.${extensao(arq)}`, up = await balde.upload(path, arq, { contentType: arq.type, cacheControl: '60' });
+  if (up.error) return avisar('Não deu para enviar. Confira a internet.');
+  const { error } = await sb.from('stories').insert({ tipo: video ? 'video' : 'foto', midia_path: path });
+  if (error) { balde.remove([path]); return avisar(traduz(error)); }
+  location.hash = '#feed'; await atualizar(); avisar('Seu story está no ar por 24 horas.');
+}
+// Arquivo de story que já saiu do ar: ninguém abre mais, e o aparelho do dono tira da pasta quando abre o app.
+// shortcut: quem não volta ao app deixa o arquivo guardado (fechado para todos); se pesar, uma tarefa no servidor limpa.
+async function limparStories() {
+  if (!U || U.semPerfil) return;
+  const de = U.id, balde = sb.storage.from('stories'), [no, arqs] = await Promise.all([sb.from('stories').select('midia_path').eq('autor', de), balde.list(de, { limit: 100 })]);
+  if (no.error || arqs.error) return;
+  const noAr = new Set(no.data.map(s => s.midia_path)); // 1 hora de folga: pode haver um envio em andamento
+  const velhos = arqs.data.filter(a => parseInt(a.name, 10) < Date.now() - 36e5).map(a => `${de}/${a.name}`).filter(x => !noAr.has(x));
+  if (velhos.length) await balde.remove(velhos);
+}
+const menuStory = s => abrirFolha('Opções do story', opcoes([['flag', 'Denunciar', `data-denunciar="story/${esc(s.id)}"`, true], ['ban', `Bloquear ${primeiroNome(s.autor)}`, `data-bloquear="${esc(s.autor)}"`, true]]));
 
 // ---------- salvos e favoritos ----------
 // Só o que está no feed (plano em dia), do mais novo para o mais velho; o número do Acesso Rápido é o total da mesma lista.
@@ -497,6 +596,14 @@ function bolhaMidia(m) {
     : `<button type="button" data-ver-foto="${esc(m.midia_path)}" aria-label="Abrir a foto"><img src="${esc(url)}" alt="Foto da conversa" width="240" height="240"></button>`}<small>${esc(horaDe(m.criado))}</small></div>`;
 }
 
+// Resposta a story: a miniatura abre o story enquanto ele está no ar.
+function citaStory(m) {
+  const s = storiesNoAr().find(x => x.id === m.story), url = s && D.storyUrl.get(s.id);
+  const quem = m.de === U.id ? `Você respondeu ao story de ${primeiroNome(m.para)}` : 'Respondeu ao seu story';
+  return url ? `<a class="msg-story" href="#story/${esc(s.autor)}?s=${esc(s.id)}">${s.tipo === 'video' ? `<video src="${esc(url)}#t=0.1" preload="metadata" muted playsinline></video>` : `<img src="${esc(url)}" alt="" width="48" height="72">`}<span>${quem}</span></a>`
+    : `<span class="msg-story"><span>${quem}${s ? '' : ', que já saiu do ar'}</span></span>`;
+}
+
 let orcAberto = false;
 function telaChat(id) {
   if (!U) return precisaEntrar('Conversa', 'Entre na sua conta para mandar mensagem.');
@@ -511,7 +618,7 @@ function telaChat(id) {
     <div class="chat-corpo"><p class="chat-aviso">${ic('wallet')}${souPro ? 'Mande o orçamento aqui. O cliente paga pelo app e o serviço entra na agenda de vocês dois.' : 'O orçamento chega aqui na conversa e você paga pelo app, com Pix ou cartão.'}</p>
     <div class="mensagens" id="mensagens">${ms.length ? ms.map(m => m.tipo === 'orcamento' ? bolhaOrc(m, souPro)
       : m.tipo === 'audio' ? bolhaAudio(m) : m.midia_path ? bolhaMidia(m)
-      : `<div class="msg ${m.de === U.id ? 'msg-eu' : ''}">${esc(m.texto)}<small>${esc(horaDe(m.criado))}</small></div>`).join('') : '<p class="vazio">Diga o que você precisa. A resposta chega aqui.</p>'}</div>
+      : `<div class="msg ${m.de === U.id ? 'msg-eu' : ''}">${m.story ? citaStory(m) : ''}${esc(m.texto)}<small>${esc(horaDe(m.criado))}</small></div>`).join('') : '<p class="vazio">Diga o que você precisa. A resposta chega aqui.</p>'}</div>
     ${!souPro && !ms.some(m => m.de === U.id) ? `<div class="rapidas" aria-label="Mensagens prontas">${['Quero um orçamento', 'Tem horário esta semana?', 'Quanto fica a visita?'].map(t => `<button class="chip chip-bt" data-rapida="${t}">${t}</button>`).join('')}</div>` : ''}
     ${souPro ? `<div class="orc-novo"><button class="btn btn-claro" data-acao="orc-abrir" aria-expanded="${orcAberto}">${ic('receipt-text')}Mandar orçamento</button>
       ${orcAberto ? `<form id="form-orc" class="form cartao"><label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: conserto do fogão"></label>
@@ -531,19 +638,23 @@ function marcarLidas(id) {
   sb.from('mensagens').update({ lida: true }).in('id', novas.map(m => m.id)).then(); // sem o then o pedido não sai
 }
 
+// Com o aviso ligado, o app escolhe o número da mensagem para dizer ao servidor qual avisar. Navegador antigo, sem randomUUID: manda sem avisar.
+const novoId = () => AVISO_NO_CELULAR ? crypto.randomUUID?.() : null;
 async function mandar(para, campos) {
-  const { error } = await sb.from('mensagens').insert({ de: U.id, para, ...campos });
+  const id = novoId(), { error } = await sb.from('mensagens').insert({ ...(id && { id }), de: U.id, para, ...campos });
   if (error) { avisar(traduz(error)); return false; }
+  avisarNoCelular('mensagem', id);
   await atualizar(); return true;
 }
 
 // A pessoa vê a foto ou o vídeo antes de mandar.
+const previaAnexo = (f, url) => `<div class="folha-previa">${f.type.startsWith('video/') ? `<video src="${url}" controls playsinline></video>` : `<img src="${url}" alt="Foto escolhida">`}</div>`;
 let anexo = null; // { f, url, para }
 function escolherAnexo(f) {
   if (!/^(image|video)\//.test(f.type)) return avisar('Escolha uma foto ou um vídeo.');
   if (f.size > LIMITE_ARQUIVO) return avisar('Arquivo grande demais: até 20 MB.');
   const para = location.hash.split('/')[1], url = URL.createObjectURL(f); anexo = { f, url, para };
-  abrirFolha(`Mandar para ${esc(pessoa(para)?.nome.split(' ')[0] || 'a conversa')}`, `<div class="folha-previa">${f.type.startsWith('video/') ? `<video src="${url}" controls playsinline></video>` : `<img src="${url}" alt="Foto escolhida">`}</div>
+  abrirFolha(`Mandar para ${esc(pessoa(para)?.nome.split(' ')[0] || 'a conversa')}`, `${previaAnexo(f, url)}
     <button type="button" class="btn btn-grande" data-acao="mandar-anexo">${ic('send')}Enviar</button>`);
 }
 async function mandarAnexo() {
@@ -702,12 +813,14 @@ let arquivoPub = null, previaPub = null; // arquivo escolhido na Nova Publicaç�
 const MAX_FOTOS = 10, LIMITE_ARQUIVO = 20 * 1024 * 1024;
 let fotosPub = []; // [{ f, url }]: as fotos do post, na ordem em que vão aparecer
 const soltarFotos = () => { fotosPub.forEach(x => URL.revokeObjectURL(x.url)); fotosPub = []; };
+const opIcone = (i, cor) => `<span class="op-ic op-${cor}">${ic(i)}</span>`;
 function telaPublicar(tipo) {
   if (!U) return precisaEntrar('O que você quer publicar?', 'Entre na sua conta de profissional para publicar.');
-  if (modo() !== 'profissional') return cabeca('O que você quer publicar?') + vazio('camera', 'Publicar é para quem presta serviço: fotos, vídeos e ofertas do seu trabalho.', '<button class="btn" data-modo="profissional">Sou profissional</button>');
+  const opStory = `<li><label>${opIcone('circle-plus', 'azul')}<span class="op-txt"><strong>Story</strong><small>Foto ou vídeo que some em 24 horas</small></span>${escolherArquivoStory('Escolher foto ou vídeo para o story')}</label></li>`;
+  if (modo() !== 'profissional') return cabeca('O que você quer publicar?') + `<div class="conteudo"><ul class="opcoes-pub">${opStory}</ul></div>` + vazio('camera', 'Post, vídeo e oferta são para quem presta serviço.', '<button class="btn" data-modo="profissional">Sou profissional</button>');
   const op = OPCOES_PUB().find(o => o[0] === tipo);
   if (!op) return cabeca('O que você quer publicar?') + `<div class="conteudo">
-    <ul class="opcoes-pub">${OPCOES_PUB().map(([id, i, nome, dica, cor, tag]) => `<li><a href="#publicar/${id}"><span class="op-ic op-${cor}">${ic(i)}</span><span class="op-txt"><strong>${nome}</strong><small>${dica}</small></span>${tag ? `<span class="tag tag-pro">${tag}</span>` : ''}</a></li>`).join('')}</ul>
+    <ul class="opcoes-pub">${opStory}${OPCOES_PUB().map(([id, i, nome, dica, cor, tag]) => `<li><a href="#publicar/${id}">${opIcone(i, cor)}<span class="op-txt"><strong>${nome}</strong><small>${dica}</small></span>${tag ? `<span class="tag tag-pro">${tag}</span>` : ''}</a></li>`).join('')}</ul>
     <p class="nota-pro">${assina() ? `${ic('badge-check')}Você é assinante ${NOME_PLANO[U.plano]}: seus posts aparecem no feed de todo mundo.` : `Foto e vídeo no feed são para assinantes. <a href="#planos">Conheça os planos</a>`}</p>
     <p class="nota-pag">Ofertas da Semana e notificações não fazem parte dos planos: qualquer profissional usa, quantas vezes quiser, por ${centavos(PRECOS.oferta)} cada.</p></div>`;
   const [id, , nome] = op;
@@ -756,8 +869,9 @@ function telaNotificacoes() {
       ${post ? `<a class="notif-txt" href="#post/${esc(post.id)}">${corpo}</a>` : `<div class="notif-txt">${corpo}</div>`}
       <div class="notif-lado">${mini ? `<img class="notif-mini" src="${esc(mini)}" alt="">` : ''}${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`;
   };
-  const chats = chatNaoLidas();
+  const chats = chatNaoLidas(); lerEstadoAviso();
   return cabeca('Notificações')
+    + (['desligado', 'iphone'].includes(estadoAviso) ? `<a class="chat-aviso" href="#config/avisos">${ic('bell')}Receba o aviso mesmo com o app fechado</a>` : '')
     + (chats ? `<p class="chat-aviso"><a href="#chat">${ic('message-circle')}Você tem mensagem nova de ${chats} pessoa${chats > 1 ? 's' : ''} no Chat</a></p>` : '')
     + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, curtidas, seguidores e avisos dos profissionais aparecem nesta tela.'));
 }
@@ -819,27 +933,43 @@ function telaNovaSenha() {
     <label>Repita a senha nova<input name="repete" type="password" required minlength="6" autocomplete="new-password"></label></div><button class="btn btn-grande" type="submit">Salvar senha</button></form>`;
 }
 
+// ---------- aviso no celular (item 55) ----------
+let estadoAviso = null; // o que estadoDoAviso() respondeu; null = ainda não sabe, ou o aviso está desligado em js/config.js
+function lerEstadoAviso() { if (AVISO_NO_CELULAR) estadoDoAviso().then(e => { if (e !== estadoAviso) { estadoAviso = e; render(); } }); }
+function telaAvisos() {
+  lerEstadoAviso();
+  const caixa = (icone, titulo, txt, acao = '') => `<div class="conteudo"><div class="cartao tela-avisos">${ic(icone, 'ic-grande')}<h2>${titulo}</h2><p>${txt}</p>${acao}</div></div>`;
+  return ({
+    desligado: () => caixa('bell', 'Saiba na hora', 'Quando chegar mensagem ou um cliente marcar um serviço, o celular toca, mesmo com o app fechado.', `<button type="button" class="btn btn-grande" data-acao="ligar-aviso">${ic('bell')}Ligar avisos</button><p class="nota-pag">O celular vai perguntar se você permite.</p>`),
+    ligado: () => caixa('circle-check', 'Avisos ligados neste celular', 'Ele toca quando chegar mensagem ou um cliente marcar um serviço.', '<button type="button" class="btn btn-claro btn-grande" data-acao="desligar-aviso">Desligar avisos</button>'),
+    negado: () => caixa('bell', 'O celular está bloqueando os avisos', 'Para mudar, abra as configurações do navegador, procure Notificações e permita o ServiçosJá. Depois volte aqui.'),
+    iphone: () => caixa('bell', 'No iPhone, primeiro ponha o app na tela inicial', 'O iPhone só toca para aplicativo que está na tela inicial.', `<ol class="passos"><li>No Safari, toque em ${ic('share')} <strong>Compartilhar</strong>.</li><li>Desça e toque em <strong>Adicionar à Tela de Início</strong>, depois em <strong>Adicionar</strong>.</li><li>Abra o ServiçosJá pelo ícone novo e entre na sua conta.</li><li>Volte nesta tela e toque em <strong>Ligar avisos</strong>.</li></ol><p class="nota-pag">Precisa do iOS 16.4 ou mais novo.</p>`),
+    sem: () => caixa('bell', 'Este navegador não recebe avisos', 'Abra o ServiçosJá no Chrome do celular e volte nesta tela.'),
+  }[estadoAviso] || (() => '<p class="vazio">Carregando…</p>'))();
+}
+
 // ---------- configurações: tudo num botão só, no alto do perfil ----------
 const paiConfig = () => U ? '#config' : '#perfil'; // Planos, anúncio e termos também abrem sem conta
 function telaConfig(arg) {
-  const titulo = { dados: 'Seus dados', bloqueados: 'Pessoas bloqueadas', apagar: 'Apagar conta' }[arg] || 'Configurações', prof = modo() === 'profissional';
+  const titulo = { dados: 'Seus dados', bloqueados: 'Pessoas bloqueadas', apagar: 'Apagar conta', ...(AVISO_NO_CELULAR && { avisos: 'Avisos no celular' }) }[arg] || 'Configurações', prof = modo() === 'profissional';
   if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para abrir as configurações.') : carregando(titulo, '#perfil');
   if (arg === 'dados') return cabeca(titulo, { voltar: '#config', sub: prof ? 'Aparecem no seu perfil e na busca' : 'Aparecem no seu perfil' }) + `<form id="form-dados" class="form conteudo"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
         <label>Bio<textarea name="bio" rows="4" maxlength="300" placeholder="${prof ? 'Ex.: Pinto casas há 12 anos. Atendo aos sábados e deixo tudo limpo.' : 'Conte um pouco sobre você'}">${esc(U.bio || '')}</textarea><small class="dica">Até 300 letras. Fica embaixo do seu nome, no perfil.</small></label>
         <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${prof ? camposProf(eu()) : ''}
         ${prof && bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
           <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}</div><button class="btn btn-grande" type="submit">Salvar</button></form>`;
+  if (arg === 'avisos' && AVISO_NO_CELULAR) return cabeca(titulo, { voltar: '#config' }) + telaAvisos();
   if (arg === 'bloqueados') return cabeca(titulo, { voltar: '#config' }) + (!D.bloqueados ? '<p class="vazio">Carregando…</p>' : !D.bloqueados.length ? vazio('ban', 'Você não bloqueou ninguém. Para bloquear, toque nos três pontinhos do post, do perfil ou da conversa.')
     : `<ul class="lista-bloq">${D.bloqueados.map(b => `<li>${retrato({ id: b.id, nome: b.nome, foto: midiaSegura(b.foto_url) }, 48)}<strong>${esc(b.nome)}</strong><button type="button" class="btn btn-claro btn-mini" data-desbloquear="${esc(b.id)}">Desbloquear</button></li>`).join('')}</ul>`);
   if (arg === 'apagar') return cabeca(titulo, { voltar: U.semPerfil ? '#perfil' : '#config' }) + `<form id="form-apagar" class="form conteudo"><div class="cartao"><p><strong>Isto não tem volta.</strong></p>
-      <p>Saem do ar o seu perfil, os posts, os comentários, as curtidas, a agenda e as avaliações. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
+      <p>Saem do ar o seu perfil, os posts, os stories, os comentários, as curtidas, a agenda e as avaliações. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
       <p>Ficam guardados, sem o seu nome, o registro dos pagamentos, porque a lei pede, e as denúncias que você fez.</p>
       <label>Para confirmar, escreva APAGAR<input name="confirma" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label></div>
       <button class="btn btn-grande btn-perigo-cheio" type="submit">${ic('trash-2')}Apagar minha conta</button><a class="btn btn-claro btn-grande" href="${U.semPerfil ? '#perfil' : '#config'}">Não apagar</a><p class="nota-pag">Conta: ${esc(U.email)}</p></form>`;
   const linhas = [
     ['config/dados', 'pencil', 'Seus dados'], ...(prof ? [['painel', 'trending-up', `Painel${ehPro() ? '' : ' · Pro'}`]] : []),
     ['planos', 'crown', assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'], ['anunciar', 'megaphone', 'Anunciar no ServiçosJá'],
-    ['nova-senha', 'lock', 'Trocar senha'], ['config/bloqueados', 'ban', 'Pessoas bloqueadas'],
+    ...(AVISO_NO_CELULAR ? [['config/avisos', 'bell', 'Avisos no celular']] : []), ['nova-senha', 'lock', 'Trocar senha'], ['config/bloqueados', 'ban', 'Pessoas bloqueadas'],
     ['termos', 'file-text', 'Termos de uso'], ['privacidade', 'shield-check', 'Política de privacidade'],
   ];
   return cabeca(titulo, { voltar: '#perfil' }) + `<ul class="lista-links">${linhas.map(([h, i, nome]) => `<li><a href="#${h}">${ic(i)}<span>${nome}</span>${ic('chevron-right', 'seta')}</a></li>`).join('')}</ul>
@@ -1112,7 +1242,7 @@ async function mudou(pedido, feito) { // grava, relê e avisa
 
 // ---------- roteador ----------
 const TELAS = {
-  feed: () => telaFeed(), reels: () => telaReels(), ofertas: () => telaOfertas(), servicos: arg => telaServicos(arg), prof: arg => telaProf(arg), post: arg => telaPost(arg),
+  feed: () => telaFeed(), reels: () => telaReels(), ofertas: () => telaOfertas(), servicos: arg => telaServicos(arg), prof: arg => telaProf(arg), post: arg => telaPost(arg), story: arg => telaStory(arg),
   chat: arg => arg ? telaChat(arg) : telaChatLista(), pagar: arg => telaPagar(arg), agenda: () => telaAgenda(), publicar: arg => telaPublicar(arg), notificacoes: () => telaNotificacoes(),
   perfil: () => telaPerfil(), salvos: () => telaLista('salvos'), favoritos: () => telaLista('favoritos'), config: arg => telaConfig(arg), ...(SENHA_POR_EMAIL && { esqueci: () => telaEsqueci() }), 'nova-senha': () => telaNovaSenha(),
   pix: () => telaPix(), planos: () => telaPlanos(), anunciar: () => telaAnunciar(), painel: () => telaPainel(), termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
@@ -1139,20 +1269,25 @@ function ajustar(velho, novo) {
   });
   while (velho.childNodes.length > filhos.length) velho.lastChild.remove();
 }
+const alturas = new Map(); // perfil -> onde a pessoa estava quando abriu um post do portfólio
 function render() {
   esquecerOutraConta();
   const [n, arg, q] = rotaAtual();
   if (U?.semPerfil && n !== 'perfil' && n !== 'nova-senha' && !(n === 'config' && arg === 'apagar')) { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
   if (n !== 'publicar' && n !== 'anunciar' && previaPub) { URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; }
   if (n !== 'publicar') soltarFotos();
+  // Voltou do post ou do vídeo para o perfil de onde ele abriu: cai na mesma altura.
+  const altura = /^#(post|reels)\//.test(render.ultima) && [antesDoPost, veioDe].includes(location.hash) && alturas.get(location.hash) || 0;
   if (n !== 'reels') veioDe = location.hash || '#feed';
   if (n !== 'reels' && n !== 'post') antesDoPost = location.hash || '#feed';
+  if (n !== 'story') antesDoStory = location.hash || '#feed';
   document.body.dataset.tela = n;
   const tela = $('#tela');
   const mesma = render.ultima === location.hash;
   const parcial = mesma && !!tela.querySelector('video, [data-fixo]'), tinhaReel = !!$('.reel');
   const rolagem = window.scrollY, rolReels = $('#reels')?.scrollTop;
   if (!mesma) {
+    alturas.clear(); if (/^#(perfil|prof\/)/.test(render.ultima)) alturas.set(render.ultima, rolagem);
     fecharFolha(); respondendo = null; player.menu = false;
     if (n === 'feed' && D.listas.has('feed')) D.listas.get('feed').velha = true; // voltou ao feed: mostra o que já tinha e pede de novo
     if (n === 'reels') abrirVideos(arg);
@@ -1173,11 +1308,12 @@ function render() {
   menu(n);
   if (n === 'chat' && arg) { const m = $('#mensagens'); if (m) m.scrollTop = m.scrollHeight; }
   if (n === 'reels') { const r = $('#reels'); if (!mesma || !tinhaReel) document.getElementById('reel-' + arg)?.scrollIntoView({ block: 'start' }); else if (!parcial) r.scrollTop = rolReels; }
-  if (parcial) { /* nada saiu do lugar */ } else if (mesma) window.scrollTo(0, rolagem); else { window.scrollTo(0, 0); tela.focus({ preventScroll: true }); }
+  if (parcial) { /* nada saiu do lugar */ } else if (mesma) window.scrollTo(0, rolagem); else { window.scrollTo(0, altura); tela.focus({ preventScroll: true }); }
   if (!mesma && n === 'servicos' && !arg && q.get('buscar')) $('#busca')?.focus();
   render.ultima = location.hash;
   pintarAudio();
   cuidarVideos();
+  cuidarStories(arg, q.get('s'));
   if (n === 'pix') esperarPix();
   olheiroFim.disconnect(); tela.querySelectorAll('.mais, .reels-mais .reel:nth-last-child(-n+2)').forEach(x => olheiroFim.observe(x));
   if (D.pronto && (n === 'feed' || n === 'reels')) registrarEntregas();
@@ -1218,6 +1354,17 @@ document.addEventListener('click', e => {
   else if (d.comentar) { abertos.has(d.comentar) ? abertos.delete(d.comentar) : abertos.add(d.comentar); render(); document.getElementById('com-' + d.comentar)?.focus(); }
   else if (d.menuPost) { const p = D.posts.get(d.menuPost); if (p) menuPost(p); }
   else if (d.menuPessoa) menuPessoa(d.menuPessoa);
+  else if (d.menuStory) { const s = D.stories.find(x => x.id === d.menuStory); if (s) menuStory(s); }
+  else if (d.acao === 'fechar-story') location.replace(antesDoStory);
+  else if (d.acao === 'story-entrar') comConta();
+  else if (d.acao === 'postar-story') umPorVez(postarStory);
+  else if (d.apagarStory) umPorVez(async () => {
+    const s = D.stories.find(x => x.id === d.apagarStory); if (!s || !confirm('Apagar este story? Ele sai do ar agora.')) return;
+    if (!await mudou(sb.from('stories').delete().eq('id', s.id), 'Story apagado.')) return;
+    D.stories = D.stories.filter(x => x.id !== s.id); sb.storage.from('stories').remove([s.midia_path]).then(); // sem internet, limparStories tira depois
+  });
+  else if (d.acao === 'ligar-aviso') umPorVez(async () => { await ligarAviso(); lerEstadoAviso(); });
+  else if (d.acao === 'desligar-aviso') umPorVez(async () => { await desligarAviso(); lerEstadoAviso(); avisar('Avisos desligados neste celular.'); });
   else if (d.compartilhar) folhaCompartilhar(d.compartilhar);
   else if (d.copiar) (navigator.clipboard?.writeText(d.copiar) ?? Promise.reject()).then(() => { fecharFolha(); avisar('Link copiado.'); }, () => abrirFolha('Copie o link', `<input readonly value="${esc(d.copiar)}" aria-label="Link">`));
   else if (d.mandar) { fecharFolha(); navigator.share({ text: d.mandar }).catch(() => { /* fechou sem escolher */ }); }
@@ -1296,7 +1443,7 @@ document.addEventListener('click', e => {
   else if (d.acao === 'pix-conferir') umPorVez(async () => { if (['aguardando', 'vencida'].includes(await conferirPix())) avisar('O pagamento ainda não apareceu. Confira no app do banco.'); });
   else if (d.acao === 'copiar-pix') (navigator.clipboard?.writeText(pix.qr_code) ?? Promise.reject()).then(() => avisar('Código copiado. Agora cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
   else if (d.acao === 'ag-abrir') { agAberta = !agAberta; render(); }
-  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); await sair(); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Você saiu da conta.'); });
+  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); if (AVISO_NO_CELULAR) await desligarAviso().catch(() => {}); await sair(); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Você saiu da conta.'); });
 });
 
 document.addEventListener('input', e => {
@@ -1330,6 +1477,7 @@ async function enviarFoto(f) {
 
 const extensao = arq => ({ 'image/jpeg': 'jpg' })[arq.type] || (String(arq.name || '').split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
 document.addEventListener('change', e => {
+  if (e.target.classList.contains('arquivo-story')) { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherStory(f); return; }
   if (e.target.id === 'arquivo-chat') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherAnexo(f); return; }
   if (e.target.id === 'arquivo-pub' && e.target.multiple) { // fotos do post
     const novas = [...e.target.files].filter(f => f.type.startsWith('image/')), cabem = novas.filter(f => f.size <= LIMITE_ARQUIVO).slice(0, MAX_FOTOS - fotosPub.length);
@@ -1376,6 +1524,10 @@ document.addEventListener('submit', e => {
       const texto = t(v.msg); if (!texto) return;
       f.setAttribute('data-limpar', '');
       if (!await mandar(location.hash.split('/')[1], { tipo: 'texto', texto })) f.removeAttribute('data-limpar');
+    } else if (f.id === 'form-story') {
+      const texto = t(v.texto); if (!texto) return;
+      if (!await mandar(f.dataset.para, { tipo: 'texto', texto, story: f.dataset.story })) return;
+      f.reset(); document.activeElement.blur(); avisar('Resposta enviada. A conversa está no chat.'); // o story volta a andar
     } else if (f.classList.contains('form-comentario')) {
       const texto = t(v.texto); if (!texto) return;
       f.setAttribute('data-limpar', '');
@@ -1397,7 +1549,7 @@ document.addEventListener('submit', e => {
       avisar('Apagando a conta…');
       const erro = await apagarConta(U.id);
       if (erro) { U = await quemEsta(); await atualizar(); return avisar(erro); }
-      limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Sua conta foi apagada.');
+      limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); if (AVISO_NO_CELULAR) await desligarAviso().catch(() => {}); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Sua conta foi apagada.');
     } else if (f.id === 'form-orc') {
       const valor = Number(v.valor);
       if (!t(v.servico) || !ISO.test(v.data) || !HORA.test(v.hora) || !(valor > 0)) return avisar('Preencha serviço, dia, hora e valor.');
@@ -1406,9 +1558,10 @@ document.addEventListener('submit', e => {
     } else if (f.id === 'form-pagar') {
       const m = orcamentoDe(f.dataset.msg); if (!m || m.orcamento.pago || m.para !== U.id) return;
       const o = m.orcamento, endereco = t(v.endereco); if (!endereco) return avisar('Escreva o endereço do serviço.');
-      const ag = await sb.from('agenda').insert({ cliente: U.id, profissional: m.de, data: o.data, hora: o.hora, servico: o.servico, endereco, valor: Number(o.valor),
+      const idAg = novoId(), ag = await sb.from('agenda').insert({ ...(idAg && { id: idAg }), cliente: U.id, profissional: m.de, data: o.data, hora: o.hora, servico: o.servico, endereco, valor: Number(o.valor),
         ...(bancoFase2 && { orcamento: m.id }) }); // o banco confere que o serviço é igual ao deste orçamento
       if (ag.error) return avisar(traduz(ag.error));
+      avisarNoCelular('agenda', idAg);
       // quem recebeu o orçamento pode marcar a própria mensagem (política "quem recebe marca lida")
       await sb.from('mensagens').update({ orcamento: { ...o, pago: true }, lida: true }).eq('id', m.id);
       await sb.from('mensagens').insert({ de: U.id, para: m.de, tipo: 'texto', texto: `Aceitei e paguei ${reais(Number(o.valor))} (simulado). Está na agenda de nós dois.` });
@@ -1476,12 +1629,13 @@ function ouvirMensagens() {
 }
 
 window.addEventListener('hashchange', () => { render(); atualizar(); });
+ouvirAviso(rota => { rota === location.hash ? atualizar() : location.hash = rota; });
 render();
 (async () => {
   U = await quemEsta(); D.sessaoLida = true;
   if (voltaDaSenha) location.replace(U && voltaDaSenha === 'ok' ? '#nova-senha' : '#esqueci'); // veio do link do e-mail
   ouvirMensagens();
   await atualizar();
-  apagarFotos();
+  apagarFotos(); limparStories(); renovarAviso().catch(e => console.warn(e.message));
   if (voltaDaSenha === 'vencido') avisar('Este link venceu ou já foi usado. Peça outro.');
 })();
