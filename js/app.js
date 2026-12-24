@@ -1,5 +1,5 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS } from './dados.js';
-import { pesoDestaque, sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
+import { sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2, voltaDaSenha, pedirSenha, trocarSenha, apagarConta } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR, QUEM_VIU_STORY } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
@@ -7,6 +7,7 @@ import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVeloci
 import { ligarGestos } from './gestos.js';
 import { ligarStories, cuidarStories } from './stories.js';
 import { ligarCorte } from './corte.js';
+import { procurar, sugestoes } from './busca.js';
 import { estadoDoAviso, ligarAviso, desligarAviso, renovarAviso, avisarNoCelular, ouvirAviso } from './aviso.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
@@ -32,7 +33,7 @@ const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // Posts vêm aos poucos (posts_pagina, em supabase/fase5-rede-social-24-12.sql) e trazem as pessoas que aparecem neles.
 // shortcut: perfis (para a busca), avaliações e seguidores ainda vêm de uma vez; o Supabase devolve até 1.000 linhas de cada, depois disso paginar.
 const D = { pessoas: new Map(), posts: new Map(), listas: new Map(), nov: { comentarios: [], curtidas: [], posts: new Map() }, escondidos: new Set(), bloqueados: null,
-  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), storyMarcado: new Set(), storyCurti: new Set(), vistas: new Map(), meusComs: null, buscas: null, pronto: false, sessaoLida: false };
+  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), storyMarcado: new Set(), storyCurti: new Set(), vistas: new Map(), meusComs: null, buscas: null, palavras: null, pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
@@ -99,15 +100,15 @@ async function assinar(balde, paths, mapa) {
 // Trocou de conta na mesma aba: nada de quem saiu fica na memória, nem aparece enquanto o banco responde (achado do Codex 24/12).
 function esquecerOutraConta() {
   if (dono === U?.id) return;
-  dono = U?.id; assinado = 0; limparPainel(); lerVistos();
+  dono = U?.id; assinado = 0; limparPainel(); lerVistos(); esquecerAchados();
   [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl, D.storyUrl, D.storyMarcado, D.storyCurti, D.vistas].forEach(x => x.clear());
-  Object.assign(D, { msgs: [], agenda: [], avisos: [], stories: [], salvos: new Set(), bloqueados: null, meusComs: null, buscas: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
+  Object.assign(D, { msgs: [], agenda: [], avisos: [], stories: [], salvos: new Set(), bloqueados: null, meusComs: null, buscas: null, palavras: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
 }
 async function recarregar(ordemNova) {
   esquecerOutraConta(); const quem = dono;
   if (Date.now() - assinado > 20 * 3600e3) { assinado = Date.now(); D.audioUrl.clear(); D.midiaUrl.clear(); }
   const [n, arg] = rotaAtual();
-  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, cur, vis, com, bus, ...lis] = await Promise.all([
+  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, cur, vis, com, bus, pal, ...lis] = await Promise.all([
     lerPerfis(),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
@@ -124,6 +125,7 @@ async function recarregar(ordemNova) {
     U && QUEM_VIU_STORY && n === 'story' && arg === U.id ? sb.rpc('quem_viu') : { data: null },
     U && ['perfil', 'comentarios'].includes(n) ? sb.rpc('meus_comentarios') : { data: null },
     U && ['perfil', 'historico'].includes(n) ? sb.from('buscas').select('id,termo').order('criado', { ascending: false }) : { data: null },
+    U && n === 'config' && arg === 'dados' && modo() === 'profissional' ? sb.from('palavras_perfil').select('palavra').order('ordem') : { data: null },
     ...listasDaTela().map(ch => lerLista(ch, { nova: ordemNova || (D.listas.get(ch)?.velha && window.scrollY < 100) })),
   ]);
   if (quem !== U?.id) return; // a leitura era de quem saiu; a de quem entrou já está na fila
@@ -140,6 +142,7 @@ async function recarregar(ordemNova) {
   D.bloqueados = blo.data;
   if (com.data) D.meusComs = { total: com.data.total, lista: com.data.comentarios.filter(c => pessoa(c.dono)) };
   if (bus.data) D.buscas = bus.data;
+  D.palavras = pal.data?.map(x => x.palavra) ?? null; // não leu: o campo não aparece, para não gravar por cima do que ela já tem
   D.ofertas = of.data.filter(o => pessoa(o.profissional));
   D.avisos = avs.error ? [] : avs.data.filter(a => pessoa(a.autor)); // sem a fase 3 no banco, a tela segue sem avisos
   D.anuncios = anu.error ? [] : anu.data; // idem, sem a fase 4
@@ -583,16 +586,34 @@ function telaHistorico() {
       : `<ul class="lista-links lista-buscas">${lista.map(b => `<li><a href="#servicos?busca=${esc(encodeURIComponent(b.termo))}">${ic('history')}<span>${esc(b.termo)}</span></a><button type="button" class="busca-tirar" data-tirar-busca="${esc(b.id)}" aria-label="Tirar ${esc(b.termo)} do histórico">${ic('x')}</button></li>`).join('')}</ul>`);
 }
 
+// Quem pôs essa palavra nas suas (Seus dados): o banco devolve só de quem é, nunca a palavra. A pergunta sai quando a pessoa para de escrever.
+let achados = { termo: null, ids: [], veio: false }, esperaBanco;
+function esquecerAchados() { clearTimeout(esperaBanco); achados = { termo: null, ids: [], veio: false }; }
+function perguntarAoBanco(t, r) {
+  clearTimeout(esperaBanco);
+  esperaBanco = setTimeout(async () => {
+    const pedido = achados = { termo: t, ids: [], veio: false };
+    const { data, error } = await sb.rpc('achar_por_palavra', { p_termos: [...new Set([t, r.certa])], p_iguais: r.iguais });
+    if (error) console.warn(error.message); // sem o banco, vale o que o app já sabe
+    if (achados !== pedido) return; // já é outra busca ou outra conta
+    achados = { termo: t, ids: data || [], veio: true };
+    const campo = $('#busca'); if (campo?.value.trim() === t) buscar(t);
+  }, 300);
+}
+// js/busca.js decide quem aparece e em que ordem. shortcut: até 30 pessoas; passou disso, trazer aos poucos como o feed.
 function buscar(txt) {
-  const t = txt.trim().toLowerCase(), out = $('#resultados'); if (!out) return;
-  $('.lista-cats')?.toggleAttribute('hidden', t.length >= 2);
-  if (t.length < 2) { out.innerHTML = ''; return; }
-  const cats = [];
-  CATEGORIAS.forEach(c => new Set([c.nome, ...c.subs.flat(2)]).forEach(s => { if (s.toLowerCase().includes(t)) cats.push([c, s === c.nome ? '' : s]); }));
-  const ps = profs().filter(p => (p.nome + ' ' + p.oficio).toLowerCase().includes(t)).sort((a, b) => pesoDestaque(b) - pesoDestaque(a)); // Pro, depois Básico, na frente
-  out.innerHTML = `<ul class="lista-resultados">${cats.slice(0, 6).map(([c, s]) => `<li><a href="#servicos/${c.id}"><span class="cat-ic" style="--h:${c.matiz}">${ic(c.icone)}</span><span>${esc(s || c.nome)} <small>${esc(c.nome)}</small></span></a></li>`).join('')}
-    ${ps.slice(0, 4).map(p => `<li><a href="#prof/${p.id}">${retrato(p, 40)}<span>${esc(p.nome)} ${selo(p)} <small>${esc(p.oficio)}</small></span></a></li>`).join('')}
-    ${!cats.length && !ps.length ? '<li class="vazio">Nada com esse nome ainda.</li>' : ''}</ul>`;
+  const t = txt.trim(), out = $('#resultados'); if (!out) return;
+  if (t.length < 2) { clearTimeout(esperaBanco); $('.lista-cats')?.removeAttribute('hidden'); out.innerHTML = ''; return; }
+  const meu = achados.termo === t, r = procurar(t, profs(), meu ? achados.ids : []), pronto = D.pronto && meu && achados.veio;
+  if (!meu) perguntarAoBanco(t, r);
+  const profissao = l => `<li><a href="#servicos/${l.cat.id}"><span class="cat-ic" style="--h:${l.cat.matiz}">${ic(l.cat.icone)}</span><span>${esc(l.nome)} <small>${esc(l.cat.nome)}</small></span></a></li>`;
+  const gente = lista => lista.map(p => `<li><a href="#prof/${p.id}">${retrato(p, 40)}<span>${esc(p.nome)} ${selo(p)} <small>${esc(p.oficio)}</small></span></a></li>`).join(''), recado = x => `<li class="vazio" role="status">${x}</li>`;
+  const existe = ['certo', 'parte'].includes(r.nivel), nada = !r.gente.length && !existe;
+  $('.lista-cats')?.toggleAttribute('hidden', !(nada && pronto));
+  const area = r.gente.length || !existe || !pronto ? [] : sugerir(profs().filter(p => r.linhas.some(l => l.cat.id === p.cat)), BAIRROS, { bairro: meuBairro() }).slice(0, 4);
+  out.innerHTML = `<ul class="lista-resultados">${existe ? r.linhas.slice(0, r.gente.length ? 3 : 6).map(profissao).join('') : ''}${gente(r.gente.slice(0, 30))}${
+    r.gente.length ? '' : !pronto ? recado('Procurando…') : existe ? recado(`Ninguém daqui faz isso ainda.${area.length ? ' Da mesma área:' : ''}`) + gente(area)
+      : recado(`Não achei “${esc(t)}”. ${r.linhas.length ? 'O mais perto que tem:' : 'Veja o que já tem no app:'}`) + r.linhas.slice(0, 6).map(profissao).join('')}</ul>`;
 }
 
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------
@@ -1047,6 +1068,17 @@ function telaAvisos() {
 }
 
 // ---------- configurações: tudo num botão só, no alto do perfil ----------
+// Palavras para acharem você: só a própria pessoa lê (supabase/fase9-busca-24-12.sql).
+const MAX_PALAVRAS = 10;
+const lerPalavras = txt => { const vistas = new Set(); return String(txt ?? '').split(/[\n,;]+/).map(p => p.trim().replace(/\s+/g, ' ')).filter(p => p.length > 1 && !vistas.has(p.toLowerCase()) && vistas.add(p.toLowerCase())); };
+const campoPalavras = () => `<label>Palavras para acharem você<textarea name="palavras" id="palavras" rows="4" maxlength="500" autocapitalize="none" placeholder="Ex.: limpeza de vidro" aria-describedby="dica-palavras">${esc(D.palavras.join('\n'))}</textarea>
+          <small class="dica" id="dica-palavras"><span id="conta-palavras"></span>, uma em cada linha. Só você vê esta lista. Quem procurar por uma delas acha o seu perfil.</small></label><div id="sugestoes-palavras"></div>`;
+function pintarPalavras() {
+  const campo = $('#palavras'); if (!campo) return;
+  const f = campo.form, postas = lerPalavras(campo.value), { reconheceu, palavras } = sugestoes(f.oficio.value, f.cat.value), faltam = palavras.filter(p => !postas.some(x => x.toLowerCase() === p)).slice(0, 8);
+  $('#conta-palavras').textContent = `${postas.length} de ${MAX_PALAVRAS}`;
+  $('#sugestoes-palavras').innerHTML = faltam.length ? `<p class="nota-pag">${reconheceu ? 'As da sua profissão já valem sem você escrever. Toque se quiser deixar na lista:' : 'Toque nas que você faz:'}</p><div class="chips">${faltam.map(p => `<button type="button" class="chip chip-bt" data-palavra="${esc(p)}">${ic('plus')}${esc(p)}</button>`).join('')}</div>` : '';
+}
 const paiConfig = () => U ? '#config' : '#perfil'; // Planos, anúncio e termos também abrem sem conta
 function telaConfig(arg) {
   const titulo = { dados: 'Seus dados', bloqueados: 'Pessoas bloqueadas', apagar: 'Apagar conta', ...(AVISO_NO_CELULAR && { avisos: 'Avisos no celular' }) }[arg] || 'Configurações', prof = modo() === 'profissional';
@@ -1055,12 +1087,12 @@ function telaConfig(arg) {
         <label>Bio<textarea name="bio" rows="4" maxlength="300" placeholder="${prof ? 'Ex.: Pinto casas há 12 anos. Atendo aos sábados e deixo tudo limpo.' : 'Conte um pouco sobre você'}">${esc(U.bio || '')}</textarea><small class="dica">Até 300 letras. Fica embaixo do seu nome, no perfil.</small></label>
         <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${prof ? camposProf(eu()) : ''}
         ${prof && bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
-          <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}</div><button class="btn btn-grande" type="submit">Salvar</button></form>`;
+          <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}${prof && D.palavras ? campoPalavras() : ''}</div><button class="btn btn-grande" type="submit">Salvar</button></form>`;
   if (arg === 'avisos' && AVISO_NO_CELULAR) return cabeca(titulo, { voltar: '#config' }) + telaAvisos();
   if (arg === 'bloqueados') return cabeca(titulo, { voltar: '#config' }) + (!D.bloqueados ? '<p class="vazio">Carregando…</p>' : !D.bloqueados.length ? vazio('ban', 'Você não bloqueou ninguém. Para bloquear, toque nos três pontinhos do post, do perfil ou da conversa.')
     : `<ul class="lista-bloq">${D.bloqueados.map(b => `<li>${retrato({ id: b.id, nome: b.nome, foto: midiaSegura(b.foto_url) }, 48)}<strong>${esc(b.nome)}</strong><button type="button" class="btn btn-claro btn-mini" data-desbloquear="${esc(b.id)}">Desbloquear</button></li>`).join('')}</ul>`);
   if (arg === 'apagar') return cabeca(titulo, { voltar: U.semPerfil ? '#perfil' : '#config' }) + `<form id="form-apagar" class="form conteudo"><div class="cartao"><p><strong>Isto não tem volta.</strong></p>
-      <p>Saem do ar o seu perfil, os posts, os stories, os comentários, as curtidas, a agenda, as avaliações e o histórico de pesquisas. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
+      <p>Saem do ar o seu perfil, os posts, os stories, os comentários, as curtidas, a agenda, as avaliações, as suas palavras de busca e o histórico de pesquisas. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
       <p>Ficam guardados, sem o seu nome, o registro dos pagamentos, porque a lei pede, e as denúncias que você fez.</p>
       <label>Para confirmar, escreva APAGAR<input name="confirma" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label></div>
       <button class="btn btn-grande btn-perigo-cheio" type="submit">${ic('trash-2')}Apagar minha conta</button><a class="btn btn-claro btn-grande" href="${U.semPerfil ? '#perfil' : '#config'}">Não apagar</a><p class="nota-pag">Conta: ${esc(U.email)}</p></form>`;
@@ -1413,7 +1445,7 @@ function render() {
   const mesma = render.ultima === location.hash;
   const parcial = mesma && !!tela.querySelector('video, [data-fixo]'), tinhaReel = !!$('.reel');
   const rolagem = window.scrollY, rolReels = $('#reels')?.scrollTop;
-  const busca = $('#busca')?.value; if (!mesma) { guardarBusca(busca); buscaLonga = ''; }
+  const busca = $('#busca')?.value; if (!mesma) { guardarBusca(busca); buscaLonga = ''; esquecerAchados(); }
   if (!mesma) {
     alturas.clear(); irParaCom = n === 'post' && q.get('c'); if (/^#(perfil|comentarios|prof\/)/.test(render.ultima)) alturas.set(render.ultima, rolagem);
     fecharFolha(); respondendo = null; player.menu = false;
@@ -1433,6 +1465,7 @@ function render() {
   if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c[caixa(c) ? 'checked' : 'value'] = campos.get(chave(c)); });
   if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); } }
   const campoBusca = $('#busca'); if (campoBusca) { campoBusca.value = (mesma ? busca : q.get('busca')) || ''; buscar(campoBusca.value); }
+  pintarPalavras();
   const leg = $('#legenda'); if (leg) $('#conta-legenda').textContent = `${leg.value.length}/1000 caracteres`;
   menu(n);
   if (n === 'chat' && arg) { const m = $('#mensagens'); if (m) m.scrollTop = m.scrollHeight; }
@@ -1486,6 +1519,7 @@ document.addEventListener('click', e => {
   else if (d.salvar) alternarLinha('salvos', { post: d.salvar, usuario: U?.id }, D.salvos.has(d.salvar));
   else if (d.seguir) alternarLinha('seguindo', { seguidor: U?.id, seguido: d.seguir }, segue(d.seguir));
   else if (d.comentar) { abertos.has(d.comentar) ? abertos.delete(d.comentar) : abertos.add(d.comentar); render(); document.getElementById('com-' + d.comentar)?.focus(); }
+  else if (d.palavra) { const c = $('#palavras'), postas = lerPalavras(c.value); if (postas.length >= MAX_PALAVRAS) return avisar(`Já são ${MAX_PALAVRAS} palavras. Tire uma para pôr outra.`); c.value = [...postas, d.palavra].join('\n'); c.form.removeAttribute('data-limpar'); pintarPalavras(); }
   else if (d.menuPost) { const p = D.posts.get(d.menuPost); if (p) menuPost(p); }
   else if (d.menuPessoa) menuPessoa(d.menuPessoa);
   else if (d.menuStory) { const s = D.stories.find(x => x.id === d.menuStory); if (s) menuStory(s); }
@@ -1590,6 +1624,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   e.target.form?.removeAttribute('data-limpar');
   if (e.target.id === 'busca') { const t = e.target.value.trim(); if (!t) { guardarBusca(buscaLonga); buscaLonga = ''; } else if (!buscaLonga.startsWith(t)) buscaLonga = t; buscar(e.target.value); }
+  if (e.target.form?.id === 'form-dados' && ['palavras', 'oficio', 'cat'].includes(e.target.name)) pintarPalavras();
   if (e.target.id === 'busca-chat') { filtroChat = e.target.value; render(); }
   if (e.target.id === 'legenda') { const c = $('#conta-legenda'); if (c) c.textContent = `${e.target.value.length}/1000 caracteres`; }
   if (e.target.name === 'papel') { papelCadastro = e.target.value; render(); }
@@ -1728,8 +1763,13 @@ document.addEventListener('submit', e => {
     } else if (f.id === 'form-completar' || f.id === 'form-dados') {
       const dados = { ...(f.id === 'form-dados' && U), ...v, nome: t(v.nome), oficio: t(v.oficio ?? U.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro', papel: v.papel || U.papel, ...('bio' in v && { bio: t(v.bio) }) };
       if ('whatsapp' in v) { dados.whatsapp = whatsappDe(v.whatsapp); if (dados.whatsapp === null) return avisar('Confira o WhatsApp: DDD e número, como (34) 99999-1234.'); }
+      const palavras = 'palavras' in v && lerPalavras(v.palavras);
+      if (palavras?.length > MAX_PALAVRAS) return avisar(`São até ${MAX_PALAVRAS} palavras. Tire ${palavras.length - MAX_PALAVRAS} para salvar.`);
+      if (palavras && palavras.some(p => p.length > 40)) return avisar('Ponha uma palavra em cada linha. Cada uma tem até 40 letras.');
       const erro = f.id === 'form-completar' ? await completarPerfil(U.id, dados) : await salvarPerfil(U.id, dados);
       if (erro) return avisar(erro);
+      if (palavras && palavras.join('\n') !== D.palavras?.join('\n')) { const { error } = await sb.rpc('guardar_palavras', { p_palavras: palavras }); if (error) return avisar('Os dados foram salvos, mas as palavras não. Toque em Salvar de novo.'); }
+      f.setAttribute('data-limpar', ''); // a tela mostra o que ficou guardado
       U = await quemEsta(); ouvirMensagens(); await atualizar(); avisar('Dados salvos.');
     } else if (f.id === 'form-avaliar') {
       const { error } = await sb.from('avaliacoes').insert({ profissional: f.dataset.prof, autor: U.id, nota: Number(v.nota), texto: t(v.texto) || null });

@@ -119,7 +119,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .estrelas { display: inline-flex; gap: 1px; vertical-align: -0.1em; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-md); }
 .chip { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: var(--radius-pill); background: var(--color-card); border: var(--rule-hair); font-size: var(--text-sm); font-weight: 600; color: var(--color-ink-2); }
-.chip-bt { min-height: 44px; color: var(--color-brand); border-color: var(--color-brand-soft-2); }
+.chip-bt { min-height: 44px; gap: 4px; color: var(--color-brand); border-color: var(--color-brand-soft-2); }
 .chip-bt:hover { background: var(--color-brand-soft); }
 .seta { margin-left: auto; color: var(--color-ink-3); }
 
