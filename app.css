@@ -768,3 +768,95 @@ body[data-tela="reels"] .menu { display: none; }
 .previa-banner { width: 100%; aspect-ratio: 380 / 170; object-fit: cover; border-radius: var(--radius-md); }
 /* "Escolher" dentro de um formulário herdava a coluna e a cor do rótulo (texto escuro no botão azul). */
 .form label.btn { flex-direction: row; align-items: center; color: var(--color-brand-ink); }
+
+/* ---------- fase da rede social (24/12/2026) ---------- */
+/* ponto vermelho no botão Feed quando a pessoa está em outra tela */
+.menu-novo .menu-ic::after { content: ""; position: absolute; top: -1px; right: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--color-bad); box-shadow: 0 0 0 2px var(--color-card); }
+
+.post-topo:has(.post-mais) { padding-right: var(--space-2xs); gap: var(--space-xs); }
+.post-mais { display: grid; place-items: center; flex: none; width: 44px; height: 48px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-ink-2); }
+.post-mais:hover { background: var(--color-paper); }
+.post-mais .ic { width: 22px; height: 22px; }
+.post-escondido { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); color: var(--color-ink-2); font-size: var(--text-sm); }
+.mais { display: flex; width: 100%; margin: var(--space-sm) 0; }
+.fim-feed { padding: var(--space-lg) var(--space-md); color: var(--color-ink-2); font-size: var(--text-sm); text-align: center; }
+.btn-perigo { color: var(--color-bad-ink); }
+.btn-perigo-cheio { background: var(--color-bad-ink); }
+.btn-perigo-cheio:hover { background: color-mix(in oklch, var(--color-bad-ink) 88%, black); }
+
+/* várias fotos no post: passa para o lado */
+.carrossel-trilho { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+.carrossel-trilho::-webkit-scrollbar { display: none; }
+.carrossel-trilho:focus-visible { outline-offset: -3px; }
+.carrossel .post-foto { position: relative; flex: 0 0 100%; scroll-snap-align: center; scroll-snap-stop: always; touch-action: pan-x pan-y; }
+.carrossel-conta { position: absolute; top: var(--space-sm); right: var(--space-sm); padding: 2px 10px; border-radius: var(--radius-pill); background: oklch(15% 0.02 262 / 0.7); color: var(--color-brand-ink); font-size: var(--text-xs); font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
+.carrossel-pontos { display: flex; justify-content: center; gap: 6px; padding: var(--space-xs) 0 0; background: var(--color-card); }
+.carrossel-pontos i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-rule); transition: background var(--dur-med) var(--ease-out); }
+.carrossel-pontos .agora { background: var(--color-brand); }
+.carrossel-bt { position: absolute; top: 50%; right: var(--space-xs); display: none; place-items: center; width: 44px; height: 44px; margin-top: -28px; border: 0; border-radius: 50%; background: oklch(15% 0.02 262 / 0.6); color: var(--color-brand-ink); }
+.carrossel-bt[data-passar="-1"] { right: auto; left: var(--space-xs); }
+@media (hover: hover) and (pointer: fine) { .carrossel-bt { display: grid; } }
+.previas { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xs); margin: 0 0 var(--space-sm); padding: 0; }
+.previas li { position: relative; }
+.previas img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); }
+.previas .carrossel-conta { top: auto; right: auto; left: 6px; bottom: 6px; }
+.previa-tirar { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: radial-gradient(circle, oklch(15% 0.02 262 / 0.75) 14px, transparent 15px); color: var(--color-brand-ink); }
+.previa-tirar .ic { width: 18px; height: 18px; }
+
+/* comentários com resposta */
+.com-autor { font-weight: 700; text-decoration: none; }
+.com-autor:hover { text-decoration: underline; }
+.com-acoes { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: -6px; color: var(--color-ink-2); font-size: var(--text-xs); }
+.com-acoes button, .respondendo button { min-height: 44px; padding: 0 var(--space-2xs); border: 0; background: none; color: inherit; font-weight: 700; }
+.com-acoes button:hover, .respondendo button:hover { text-decoration: underline; }
+.comentarios .respostas { background: none; padding: 0 0 0 var(--space-lg); }
+.comentarios .respostas ul { margin: 0; }
+.respondendo { display: flex; align-items: center; justify-content: space-between; color: var(--color-ink-2); font-size: var(--text-sm); }
+
+/* folha que sobe de baixo */
+.folha { width: min(100%, 680px); max-width: none; max-height: 90dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--color-card); color: var(--color-ink); overscroll-behavior: contain; }
+.folha[open] { animation: folha-sobe var(--dur-med) var(--ease-out); }
+.folha::backdrop { background: oklch(13% 0.028 262 / 0.55); }
+@keyframes folha-sobe { from { transform: translateY(40%); opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .folha[open] { animation: none; } }
+@media (min-width: 900px) { .folha { width: min(100%, 460px); margin: auto; border-radius: var(--radius-lg); } }
+.folha-caixa { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-sm) var(--space-md) calc(var(--space-md) + env(safe-area-inset-bottom)); }
+.folha header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.folha h2 { font-size: var(--text-lg); }
+.folha-x { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin-right: -10px; border: 0; border-radius: 50%; background: none; color: var(--color-ink-2); }
+.folha-x .ic { width: 24px; height: 24px; }
+.folha-txt { color: var(--color-ink-2); font-size: var(--text-sm); }
+.folha-opcoes { list-style: none; margin: 0; padding: 0; }
+.folha-opcoes li + li { border-top: var(--rule-hair); }
+.folha-opcoes :is(a, button) { display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-height: 56px; padding: var(--space-xs) 0; border: 0; background: none; font-weight: 600; text-align: left; text-decoration: none; }
+.folha-opcoes :is(a, button):hover { background: var(--color-paper); }
+.folha-opcoes .ic { width: 24px; height: 24px; color: var(--color-ink-2); }
+.folha-opcoes .perigo, .folha-opcoes .perigo .ic { color: var(--color-bad-ink); }
+.folha-previa img, .folha-previa video { width: 100%; max-height: 55dvh; object-fit: contain; border-radius: var(--radius-md); background: var(--color-paper-2); }
+.folha-foto { overflow: auto; }
+.folha-foto img { width: 100%; max-height: 75dvh; object-fit: contain; }
+
+/* perfil */
+.perfil-ic { justify-content: center; width: 44px; padding: 0; }
+.perfil-ic .ic { width: 20px; height: 20px; }
+.perfil-bio { white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 359px) { .perfil-topo { left: var(--space-xs); right: var(--space-xs); justify-content: flex-end; gap: 4px; } .perfil-voltar:not(.perfil-ic) { padding: 0 var(--space-sm); } }
+.lista-bloq { list-style: none; margin: 0; padding: 0; background: var(--color-card); }
+.lista-bloq li { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); border-bottom: var(--rule-hair); }
+.lista-bloq strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* foto e vídeo no chat */
+.chat-anexo { cursor: pointer; }
+.chat-anexo:focus-within { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.msg-midia { padding: 4px 4px var(--space-2xs); }
+.msg-midia button { display: block; padding: 0; border: 0; background: none; }
+.msg-midia :is(img, video) { width: 240px; max-width: 100%; border-radius: calc(var(--radius-md) - 4px); }
+.msg-midia img { height: 240px; object-fit: cover; }
+.msg-midia video { height: 300px; background: var(--color-noite); }
+.msg-midia small { padding: 0 var(--space-xs); }
+.msg-espera { display: grid; place-items: center; width: 240px; max-width: 100%; height: 240px; }
+
+/* notificação de curtida: sem foto de pessoa, porque não diz quem foi */
+.notif-curtida { display: grid; place-items: center; align-self: flex-start; width: 52px; height: 52px; border-radius: 50%; background: color-mix(in oklch, var(--color-heart) 12%, var(--color-card)); color: var(--color-heart); }
+.notif-curtida .ic { width: 26px; height: 26px; }
+a.notif-txt { color: inherit; text-decoration: none; }

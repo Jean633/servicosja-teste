@@ -1,7 +1,7 @@
-import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
-import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto } from './logica.js';
-import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
-import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
+import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS } from './dados.js';
+import { pesoDestaque, sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto } from './logica.js';
+import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2, voltaDaSenha, pedirSenha, trocarSenha, apagarConta } from './conta.js';
+import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVelocidade } from './video.js';
 import { ligarGestos } from './gestos.js';
@@ -26,19 +26,86 @@ const midiaSegura = u => ehTexto(u) && u.startsWith(FOTOS_PUB) ? u : null;
 // ---------- estado ----------
 let U = null;            // perfil de quem entrou (tabela perfis + e-mail); null = ninguém
 const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
-// shortcut: carrega tudo de uma vez (cabe no teste, até algumas centenas de perfis e posts); com mais gente, paginar.
-const D = { pessoas: new Map(), posts: [], ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), pronto: false, sessaoLida: false };
+// Posts vêm aos poucos (posts_pagina, em supabase/fase5-rede-social-24-12.sql) e trazem as pessoas que aparecem neles.
+// shortcut: perfis (para a busca), avaliações e seguidores ainda vêm de uma vez; o Supabase devolve até 1.000 linhas de cada, depois disso paginar.
+const D = { pessoas: new Map(), posts: new Map(), listas: new Map(), nov: { comentarios: [], curtidas: [], posts: new Map() }, escondidos: new Set(), bloqueados: null,
+  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
-  foto: midiaSegura(r.foto_url), whatsapp: whatsappDe(r.whatsapp) || null, nota: 0, avaliacoes: 0 }; };
+  foto: midiaSegura(r.foto_url), whatsapp: whatsappDe(r.whatsapp) || null, bio: r.bio || '', nota: 0, avaliacoes: 0 }; };
 const pessoa = id => D.pessoas.get(id);
 const profs = () => [...D.pessoas.values()].filter(p => p.papel === 'profissional');
 
-async function recarregar() {
-  const [pe, po, of, av, se, sa, me, ag, avs, anu] = await Promise.all([
+function guardarPessoas(linhas) {
+  for (const r of linhas) {
+    const p = pessoaDe(r), notas = D.avaliacoes.filter(a => a.profissional === r.id);
+    p.avaliacoes = notas.length; if (notas.length) p.nota = notas.reduce((s, a) => s + a.nota, 0) / notas.length;
+    D.pessoas.set(r.id, p);
+  }
+}
+
+// ---------- posts, de pouco em pouco ----------
+const POR_PAGINA = 8;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function rotaAtual() {
+  const [rota, qs] = (location.hash.slice(1) || 'feed').split('?'), [nome, arg] = rota.split('/');
+  return [Object.hasOwn(TELAS, nome) ? nome : 'feed', arg, new URLSearchParams(qs || '')];
+}
+// As listas de posts que a tela aberta usa; a primeira é a que cresce quando a pessoa rola.
+function listasDaTela() {
+  const [n, arg] = rotaAtual(), meu = U ? `pessoa:${U.id}` : null, valido = UUID.test(arg || '');
+  return ({ feed: ['feed'], reels: ['videos'], post: valido ? [`post:${arg}`] : [], prof: valido ? [`pessoa:${arg}`] : [],
+    perfil: U ? [meu, 'salvos', 'favoritos'] : [], painel: U ? [meu] : [], salvos: U ? ['salvos'] : [], favoritos: U ? ['favoritos'] : [] })[n] || [];
+}
+const montarPost = p => { const fotos = (p.fotos || []).map(midiaSegura).filter(Boolean);
+  return { id: p.id, prof: p.autor, tipo: p.tipo, texto: p.texto, midia: midiaSegura(p.midia_url), fotos: fotos.length > 1 ? fotos : [], criado: p.criado, curtidas: p.curtidas, curtiu: p.curtiu, coms: p.comentarios }; };
+// D.listas: 'feed', 'videos', 'salvos', 'favoritos', 'pessoa:<id>' ou 'post:<id>' -> { ids, total, fim }.
+// Feed e vídeos já abertos só são relidos (a ordem não muda debaixo do dedo); as outras listas são refeitas do começo.
+async function lerLista(chave, { nova, mais } = {}) {
+  const l = D.listas.get(chave), [lista, alvo = null] = chave.split(':'), umPost = lista === 'post';
+  const reler = !!l?.ids.length && !nova && !mais && (lista === 'feed' || lista === 'videos');
+  const quantos = umPost ? 1 : mais || nova || !l ? POR_PAGINA : Math.max(POR_PAGINA, l.ids.length), quem = U?.id;
+  const { data, error } = await sb.rpc('posts_pagina', { p_lista: umPost || reler ? 'ids' : lista, p_alvo: lista === 'pessoa' ? alvo : null, p_ids: umPost ? [alvo] : reler || mais ? l.ids : [], p_quantos: quantos });
+  if (error) return { error };
+  if (quem !== U?.id) return { data: { posts: [], pessoas: [] } }; // trocou de conta enquanto lia
+  const posts = data.posts.map(montarPost), ids = posts.map(p => p.id);
+  posts.forEach(p => D.posts.set(p.id, p));
+  D.listas.set(chave, reler ? { ...l, velha: false, ids: l.ids.filter(id => ids.includes(id)) }
+    : { ids: mais ? [...l.ids, ...ids] : ids, total: data.total, fim: umPost || ids.length < quantos });
+  return { data };
+}
+const postsDe = chave => (D.listas.get(chave)?.ids || []).map(id => D.posts.get(id)).filter(p => p && pessoa(p.prof));
+let carregandoMais = false;
+function carregarMais() {
+  const chave = listasDaTela()[0], l = D.listas.get(chave);
+  if (carregandoMais || !l || l.fim) return;
+  carregandoMais = true;
+  fila = fila.then(() => lerLista(chave, { mais: true })).then(({ data, error }) => { if (error) return avisar(traduz(error)); guardarPessoas(data.pessoas); render(); })
+    .catch(e => { console.error(e); avisar(traduz(e)); }).finally(() => { carregandoMais = false; });
+}
+// Um pouco antes de acabar, os próximos já vêm. Se a internet falhar, o botão continua lá para tentar de novo.
+const olheiroFim = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) carregarMais(); }, { rootMargin: '1200px 0px' });
+const botaoMais = chave => D.listas.get(chave)?.fim === false ? '<button type="button" class="btn btn-texto mais" data-acao="mais">Carregar mais</button>' : '';
+
+let dono, assinado = Date.now(); // de quem é o que está na memória; quando os links privados foram assinados
+async function assinar(balde, paths, mapa) {
+  const faltam = [...new Set(paths.filter(x => !mapa.has(x)))]; if (!faltam.length) return;
+  const { data } = await sb.storage.from(balde).createSignedUrls(faltam, 24 * 3600); (data || []).forEach(s => s.signedUrl && mapa.set(s.path, s.signedUrl));
+}
+// Trocou de conta na mesma aba: nada de quem saiu fica na memória, nem aparece enquanto o banco responde (achado do Codex 24/12).
+function esquecerOutraConta() {
+  if (dono === U?.id) return;
+  dono = U?.id; assinado = 0; limparPainel();
+  [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl].forEach(x => x.clear());
+  Object.assign(D, { msgs: [], agenda: [], avisos: [], salvos: new Set(), bloqueados: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
+}
+async function recarregar(ordemNova) {
+  esquecerOutraConta(); const quem = dono;
+  if (Date.now() - assinado > 20 * 3600e3) { assinado = Date.now(); D.audioUrl.clear(); D.midiaUrl.clear(); }
+  const [n, arg] = rotaAtual();
+  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, ...lis] = await Promise.all([
     lerPerfis(),
-    sb.from('posts').select('id,autor,texto,tipo,midia_url,criado,curtidas(usuario),comentarios(id,autor,texto,criado)').order('criado', { ascending: false }),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
     sb.from('seguindo').select('seguidor,seguido'),
@@ -47,32 +114,39 @@ async function recarregar() {
     U ? sb.from('agenda').select('*').order('data') : { data: [] },
     sb.from('avisos').select('*').order('criado', { ascending: false }),
     sb.from('anuncios').select('nome,imagem_url,link').order('publicada'),
+    U ? sb.rpc('novidades') : { data: { comentarios: [], curtidas: [], posts: [], pessoas: [] } },
+    U && n === 'config' && arg === 'bloqueados' ? sb.rpc('meus_bloqueios') : { data: null },
+    ...listasDaTela().map(ch => lerLista(ch, { nova: ordemNova || (D.listas.get(ch)?.velha && window.scrollY < 100) })),
   ]);
-  const erro = [pe, po, of, av, se, sa, me, ag].find(r => r.error);
+  if (quem !== U?.id) return; // a leitura era de quem saiu; a de quem entrou já está na fila
+  const erro = [pe, of, av, se, sa, me, ag, nov, blo, ...lis].find(r => r.error);
   if (erro) { avisar(traduz(erro.error)); return; }
-  D.pessoas = new Map(pe.data.map(r => [r.id, pessoaDe(r)]));
-  for (const a of av.data) { const p = pessoa(a.profissional); if (p) { p.nota = (p.nota * p.avaliacoes + a.nota) / (p.avaliacoes + 1); p.avaliacoes++; } }
-  D.posts = po.data.filter(p => pessoa(p.autor)).map(p => ({ id: p.id, prof: p.autor, tipo: p.tipo, texto: p.texto, midia: midiaSegura(p.midia_url), criado: p.criado,
-    curtidas: p.curtidas.length, curtiram: p.curtidas.map(c => c.usuario), curtiu: !!U && p.curtidas.some(c => c.usuario === U.id),
-    coms: p.comentarios.sort((a, b) => a.criado.localeCompare(b.criado)).map(c => ({ ...c, nome: pessoa(c.autor)?.nome || 'Alguém' })) }));
+  // Vídeo aberto por link ou pelo perfil, que não veio na página: entra na frente.
+  if (n === 'reels' && UUID.test(arg || '') && !D.listas.get('videos')?.ids.includes(arg)) {
+    const r = await lerLista(`post:${arg}`); lis.push(r.error ? { data: { pessoas: [] } } : r);
+    if (D.posts.get(arg)?.tipo === 'video') D.listas.get('videos').ids.unshift(arg);
+  }
+  D.avaliacoes = av.data; D.pessoas = new Map();
+  guardarPessoas([...lis.flatMap(r => r.data.pessoas), ...nov.data.pessoas, ...pe.data]);
+  D.nov = { comentarios: nov.data.comentarios, curtidas: nov.data.curtidas, posts: new Map(nov.data.posts.map(p => [p.id, p])) };
+  D.bloqueados = blo.data;
   D.ofertas = of.data.filter(o => pessoa(o.profissional));
   D.avisos = avs.error ? [] : avs.data.filter(a => pessoa(a.autor)); // sem a fase 3 no banco, a tela segue sem avisos
   D.anuncios = anu.error ? [] : anu.data; // idem, sem a fase 4
-  D.avaliacoes = av.data;
   D.seguindo = se.data;
   D.salvos = new Set(sa.data.map(s => s.post));
   D.msgs = me.data.filter(m => pessoa(m.de) && pessoa(m.para));
   D.agenda = ag.data;
-  const faltam = D.msgs.filter(m => m.tipo === 'audio' && !D.audioUrl.has(m.audio_path)).map(m => m.audio_path);
   // Link assinado já pronto: no iPhone o áudio só toca se o play sair direto do toque, sem esperar a rede.
-  if (faltam.length) { const { data } = await sb.storage.from('audios').createSignedUrls(faltam, 24 * 3600); (data || []).forEach(s => s.signedUrl && D.audioUrl.set(s.path, s.signedUrl)); }
-  if (U && planoVale(U) === 'pro' && location.hash.startsWith('#painel')) await lerPainel();
-  D.pronto = true;
+  await Promise.all([assinar('audios', D.msgs.filter(m => m.tipo === 'audio').map(m => m.audio_path), D.audioUrl),
+    assinar('conversas', D.msgs.filter(m => m.midia_path).map(m => m.midia_path), D.midiaUrl)]);
+  if (U && planoVale(U) === 'pro' && n === 'painel') await lerPainel();
+  D.pronto = quem === U?.id;
 }
 // Em fila: cada pedido lê o banco depois de ser feito (pegar carona numa leitura já em andamento devolvia dado velho).
 let fila = Promise.resolve();
 function atualizar(ordemNova = false) {
-  fila = fila.then(recarregar).then(() => { if (ordemNova) ordemTela = []; render(); }).catch(e => { console.error(e); avisar(traduz(e)); }); // erro não trava a fila
+  fila = fila.then(() => recarregar(ordemNova)).then(() => render()).catch(e => { console.error(e); avisar(traduz(e)); }); // erro não trava a fila
   return fila;
 }
 
@@ -119,63 +193,83 @@ const midiaHtml = (p, w, cls = '', extra = '') => p.tipo === 'video'
 // ---------- barra de baixo com 5 botões; chat e sino ficam no alto do feed, com o contador do Figma da parceira ----------
 const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['publicar', 'Publicar', 'plus'],
   ['agenda', 'Agenda', 'calendar-days'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', post: 'feed', esqueci: 'perfil', 'nova-senha': 'perfil', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
 const VISTO = 'servicosja-notif-visto';
-const notifs = () => U ? D.posts.filter(p => p.prof === U.id).flatMap(p => p.coms.filter(c => c.autor !== U.id).map(c => ({ ...c, post: p })))
-  .concat(D.seguindo.filter(s => s.seguido === U.id).map(s => ({ seguiu: s.seguidor })))
-  .concat(D.avisos.map(a => ({ aviso: true, autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))) : [];
+// Comentário e resposta dizem quem foi; curtida só diz o post (quem curtiu é do painel Pro).
+const notifs = () => U ? D.nov.comentarios.map(c => ({ ...c, tipo: 'comentario' }))
+  .concat(D.nov.curtidas.map(c => ({ ...c, tipo: 'curtida' })))
+  .concat(D.seguindo.filter(s => s.seguido === U.id).map(s => ({ tipo: 'seguiu', autor: s.seguidor })))
+  .concat(D.avisos.map(a => ({ tipo: 'aviso', autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))) : [];
 const notifNovas = () => notifs().filter(n => n.criado && n.criado > (localStorage.getItem(VISTO) || '') && n.autor !== U.id).length; // o próprio aviso não conta como novo
 function menu(rota) {
   const atual = ABA_DA_ROTA[rota] || rota;
-  if (menu.atual === atual) return; menu.atual = atual; // refazer a barra no meio de um toque perdia o toque
-  $('#menu').innerHTML = ABAS.map(([id, nome, icone]) =>
-    `<a href="#${id}" class="menu-item ${id === 'publicar' ? 'menu-centro' : ''}" ${atual === id ? 'aria-current="page"' : ''}>
+  if (menu.atual !== atual) { menu.atual = atual; // refazer a barra no meio de um toque perdia o toque
+    $('#menu').innerHTML = ABAS.map(([id, nome, icone]) =>
+      `<a href="#${id}" class="menu-item ${id === 'publicar' ? 'menu-centro' : ''}" ${atual === id ? 'aria-current="page"' : ''}>
       <span class="menu-ic">${ic(icone)}</span><span class="menu-txt">${nome}</span></a>`).join('');
+  }
+  // Fora do feed ninguém vê os contadores do alto: o ponto vermelho avisa que há mensagem ou aviso novo lá.
+  const feed = $('#menu a[href="#feed"]'), novo = rota !== 'feed' && chatNaoLidas() + notifNovas() > 0;
+  feed.classList.toggle('menu-novo', novo);
+  novo ? feed.setAttribute('aria-label', 'Feed, com novidade') : feed.removeAttribute('aria-label');
 }
 const botaoTopo = (rota, nome, icone, n) => `<a class="cabeca-icbt" href="#${rota}" aria-label="${nome}${n ? `, ${n} nova${n > 1 ? 's' : ''}` : ''}">${ic(icone)}${n ? `<span class="menu-conta" aria-hidden="true">${n}</span>` : ''}</a>`;
 
 // ---------- início ----------
 const abertos = new Set(); // posts com comentários abertos
-const planoDe = p => pessoa(p.prof)?.plano || 'gratis';
-const postsDoFeed = () => [...D.posts.filter(p => p.prof === U?.id), ...ordenarFeed(D.posts.filter(p => p.prof !== U?.id), planoDe, REGRA_FEED)];
-// A ordem de quando a tela abriu: curtir muda o lugar do post no feed e trocaria o vídeo debaixo do dedo. Post novo entra no fim.
-let ordemTela = [];
-function postsNaTela() {
-  const lugar = p => { const i = ordemTela.indexOf(p.id); return i < 0 ? ordemTela.length : i; };
-  const posts = postsDoFeed().sort((a, b) => lugar(a) - lugar(b));
-  ordemTela = posts.map(p => p.id);
-  return posts;
-}
 const segue = id => !!U && D.seguindo.some(s => s.seguidor === U.id && s.seguido === id);
 const botaoSeguir = id => `<button class="seguir ${segue(id) ? 'seguindo' : ''}" data-seguir="${esc(id)}" aria-pressed="${segue(id)}">${segue(id) ? 'Seguindo' : 'Seguir'}</button>`;
 
+let respondendo = null; // { post, id, nome }: a resposta fica embaixo do comentário
 function comentariosPainel(p) {
-  return `<div class="comentarios">${p.coms.length ? `<ul>${p.coms.map(c => `<li><strong>${esc(c.nome)}</strong> ${esc(c.texto)}</li>`).join('')}</ul>` : '<p class="vazio">Seja a primeira pessoa a comentar.</p>'}
-    ${U ? `<form class="form-comentario" data-post="${esc(p.id)}"><label class="sr" for="com-${esc(p.id)}">Escreva um comentário</label>
-      <input id="com-${esc(p.id)}" name="texto" autocomplete="off" maxlength="500" placeholder="Escreva um comentário" required><button class="btn btn-mini" type="submit">Enviar</button></form>`
+  const nomeDe = c => pessoa(c.autor)?.nome || 'Alguém';
+  const linha = c => `<li id="c-${esc(c.id)}"><a class="com-autor" href="${c.autor === U?.id ? '#perfil' : `#prof/${esc(c.autor)}`}">${esc(nomeDe(c))}</a> ${esc(c.texto)}
+    <div class="com-acoes"><span>${esc(quando(c.criado))}</span>${U ? `<button type="button" data-responder="${esc(c.resposta_a || c.id)}" data-post="${esc(p.id)}" data-nome="${esc(nomeDe(c))}">Responder</button>` : ''}
+    ${U && (c.autor === U.id || p.prof === U.id) ? `<button type="button" data-apagar-com="${esc(c.id)}">Apagar</button>` : ''}</div></li>`;
+  const ramo = c => { const rs = p.coms.filter(r => r.resposta_a === c.id); return linha(c) + (rs.length ? `<li class="respostas"><ul aria-label="Respostas a ${esc(nomeDe(c))}">${rs.map(linha).join('')}</ul></li>` : ''); };
+  const raizes = p.coms.filter(c => !c.resposta_a || !p.coms.some(r => r.id === c.resposta_a)), r = respondendo?.post === p.id ? respondendo : null;
+  return `<div class="comentarios">${p.coms.length ? `<ul>${raizes.map(ramo).join('')}</ul>` : '<p class="vazio">Seja a primeira pessoa a comentar.</p>'}
+    ${U ? `${r ? `<p class="respondendo">Respondendo ${esc(r.nome)} <button type="button" data-acao="nao-responder">Cancelar</button></p>` : ''}<form class="form-comentario" data-post="${esc(p.id)}"><label class="sr" for="com-${esc(p.id)}">${r ? 'Escreva uma resposta' : 'Escreva um comentário'}</label>
+      <input id="com-${esc(p.id)}" name="texto" autocomplete="off" maxlength="500" placeholder="${r ? 'Escreva uma resposta' : 'Escreva um comentário'}" required><button class="btn btn-mini" type="submit">Enviar</button></form>`
       : '<p class="vazio"><a href="#perfil">Entre</a> para comentar.</p>'}</div>`;
 }
 
+const coracao = () => `<span class="reel-sinal s-curtir" aria-hidden="true">${ic('heart-cheio')}</span>`;
+// Várias fotos: passa para o lado com o dedo; no computador, com as setas.
+const carrossel = p => `<div class="post-midia carrossel" data-fixo><div class="carrossel-trilho" tabindex="0" role="group" aria-label="${p.fotos.length} fotos, passe para o lado">${p.fotos.map((u, i) =>
+    `<div class="post-foto" data-foto="${esc(p.id)}"><img src="${esc(u)}" alt="Foto ${i + 1} de ${p.fotos.length}" loading="lazy" width="900">${coracao()}</div>`).join('')}</div>
+  <button type="button" class="carrossel-bt" data-passar="-1" aria-label="Foto anterior" hidden>${ic('chevron-left')}</button><button type="button" class="carrossel-bt" data-passar="1" aria-label="Próxima foto">${ic('chevron-right')}</button>
+  <span class="carrossel-conta">1/${p.fotos.length}</span><span class="carrossel-pontos" aria-hidden="true">${p.fotos.map((_, i) => `<i${i ? '' : ' class="agora"'}></i>`).join('')}</span></div>`;
+document.addEventListener('scroll', e => {
+  const trilho = e.target; if (!trilho.classList?.contains('carrossel-trilho')) return;
+  const n = trilho.children.length, i = Math.min(n - 1, Math.round(trilho.scrollLeft / trilho.clientWidth)), caixa = trilho.parentElement;
+  caixa.querySelector('.carrossel-conta').textContent = `${i + 1}/${n}`;
+  caixa.querySelectorAll('.carrossel-pontos i').forEach((x, k) => x.classList.toggle('agora', k === i));
+  caixa.querySelector('[data-passar="-1"]').hidden = !i; caixa.querySelector('[data-passar="1"]').hidden = i === n - 1;
+}, true);
+
 function postCard(p) {
+  if (D.escondidos.has(p.id)) return `<article class="post post-escondido" id="post-${esc(p.id)}"><p>Este post não aparece mais para você.</p><button type="button" class="btn btn-texto btn-mini" data-mostrar="${esc(p.id)}">Desfazer</button></article>`;
   const autor = pessoa(p.prof), meu = p.prof === U?.id;
   const salvo = D.salvos.has(p.id);
   const linkAutor = meu ? '#perfil' : `#prof/${p.prof}`;
   const midia = !p.midia ? '' : p.tipo === 'video'
     ? `<a class="post-midia midia-video" data-fixo href="#reels/${p.id}" aria-label="Assistir o vídeo de ${esc(autor.nome)} em tela cheia">${midiaHtml(p, 900, '', 'loop data-auto')}<span class="play">${ic('play')}</span><span class="midia-tag">${ic('video')}Vídeo</span></a>`
-    : `<div class="post-midia post-foto" data-fixo data-foto="${esc(p.id)}">${midiaHtml(p, 900)}<span class="reel-sinal s-curtir" aria-hidden="true">${ic('heart-cheio')}</span></div>`;
+    : p.fotos.length ? carrossel(p) : `<div class="post-midia post-foto" data-fixo data-foto="${esc(p.id)}">${midiaHtml(p, 900)}${coracao()}</div>`;
   return `<article class="post" id="post-${esc(p.id)}">
     <header class="post-topo"><a href="${linkAutor}" tabindex="-1" aria-hidden="true">${retrato(autor, 48)}</a>
       <div class="post-quem"><a class="post-autor" href="${linkAutor}">${esc(autor.nome)}</a> ${selo(autor)}<small>${esc(autor.oficio)}</small>
         <small class="post-meta">${estrela(autor)}<span>${ic('map-pin')}${esc(autor.bairro)} · Uberlândia</span></small></div>
-      ${meu ? '' : botaoSeguir(p.prof)}</header>
+      ${meu ? '' : botaoSeguir(p.prof)}<button type="button" class="post-mais" data-menu-post="${esc(p.id)}" aria-haspopup="dialog" aria-label="Mais opções do post">${ic('ellipsis-vertical')}</button></header>
     ${meu && !assina() ? `<p class="so-voce">${ic('lock')}<span>Seu plano acabou: este post não aparece para os outros. <a href="#planos">Ver planos</a></span></p>` : ''}
     ${midia}
     <div class="post-acoes">
       <button class="acao ${p.curtiu ? 'ativo' : ''}" data-curtir="${esc(p.id)}" aria-pressed="${p.curtiu}" aria-label="Curtir, ${p.curtidas} curtidas">${ic('heart')}<span>${p.curtidas}</span></button>
       <button class="acao" data-comentar="${esc(p.id)}" aria-expanded="${abertos.has(p.id)}" aria-label="Comentar, ${p.coms.length} comentários">${ic('message-circle')}<span>${p.coms.length}</span></button>
+      <button class="acao" data-compartilhar="post/${esc(p.id)}" aria-haspopup="dialog" aria-label="Compartilhar">${ic('share-2')}</button>
       <button class="acao acao-salvar ${salvo ? 'ativo-salvo' : ''}" data-salvar="${esc(p.id)}" aria-pressed="${salvo}" aria-label="${salvo ? 'Tirar dos salvos' : 'Salvar'}">${ic('bookmark')}</button></div>
     <p class="post-legenda"><strong>${esc(autor.nome)}</strong> ${esc(p.texto)}</p>
     <time class="post-quando" datetime="${esc(p.criado)}">${haQuanto(p.criado)}</time>
@@ -198,7 +292,7 @@ const faixaPatrocinadores = () => patrocinadores().length ? `<section class="pat
       : `<button type="button" class="patro-card" data-patro="${i}" aria-label="${esc(rotulo)}">${dentro}</button>`;
   }).join('')}</div></section>` : '';
 function telaFeed() {
-  const posts = postsNaTela();
+  const posts = postsDe('feed');
   return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><nav class="topo-ics" aria-label="Conversas e avisos">${botaoTopo('chat', 'Chat', 'message-circle', chatNaoLidas())}${botaoTopo('notificacoes', 'Notificações', 'bell', notifNovas())}</nav></header>
     <div class="puxar" aria-hidden="true">${ic('rotate-ccw')}</div>
     <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissão...</span></a></div>
@@ -206,37 +300,44 @@ function telaFeed() {
       <a class="atalho atalho-agenda" href="#agenda">${ic('calendar-days', 'atalho-ic')}<span><strong>Agenda</strong><small>Seus agendamentos</small></span>${ic('chevron-right', 'atalho-seta')}</a></div>
     ${faixaPatrocinadores()}
     <section class="feed" aria-labelledby="t-feed"><div class="feed-cabeca"><h2 id="t-feed">Feed de Serviços</h2><span class="tendencia" role="img" aria-label="Em alta">${ic('trending-up')}</span></div>
-      ${!D.pronto ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('')
+      ${!D.listas.has('feed') ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') + (botaoMais('feed') || '<p class="fim-feed">Você já viu tudo por aqui.</p>')
         : vazio('image', 'Ainda não há publicações. Os profissionais assinantes mostram o trabalho aqui.', '<a class="btn" href="#servicos">Procurar profissional</a>')}</section>`;
 }
 
 // ---------- salvos e favoritos ----------
-// Só o que está no feed (plano em dia), do mais novo para o mais velho; o número do Acesso Rápido conta a mesma lista.
+// Só o que está no feed (plano em dia), do mais novo para o mais velho; o número do Acesso Rápido é o total da mesma lista.
 const LISTAS = {
   salvos: ['Salvos', 'Só você vê esta lista', 'bookmark', p => D.salvos.has(p.id), 'Nada salvo ainda. No feed, toque na fitinha embaixo do post para guardar aqui.'],
   favoritos: ['Favoritos', 'Os posts que você curtiu', 'heart', p => p.curtiu, 'Você ainda não curtiu nenhum post. Dois toques na foto curtem.'],
 };
-const postsDaLista = qual => postsDoFeed().filter(LISTAS[qual][3]).sort((a, b) => b.criado.localeCompare(a.criado));
 function telaLista(qual) {
   const [titulo, sub, icone, , nada] = LISTAS[qual];
   if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para ver esta lista.') : carregando(titulo, '#perfil');
-  const posts = postsDaLista(qual);
-  return cabeca(titulo, { voltar: '#perfil', sub }) + (!D.pronto ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') : vazio(icone, nada, '<a class="btn" href="#feed">Ver o feed</a>'));
+  const posts = postsDe(qual).filter(LISTAS[qual][3]);
+  return cabeca(titulo, { voltar: '#perfil', sub }) + (!D.listas.has(qual) ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') + botaoMais(qual) : vazio(icone, nada, '<a class="btn" href="#feed">Ver o feed</a>'));
+}
+
+// ---------- um post só: link compartilhado, foto do portfólio e notificação ----------
+let antesDoPost = '#feed'; // Voltar leva para a tela de onde o post abriu
+function telaPost(id) {
+  const chave = `post:${id}`, [p] = postsDe(chave), topo = cabeca('Publicação', { voltar: esc(antesDoPost) });
+  if (UUID.test(id || '') && !(D.pronto && D.listas.has(chave))) return carregando('Publicação', esc(antesDoPost));
+  return topo + (p ? postCard(p) : vazio('image', 'Este post não está mais no ar.', '<a class="btn" href="#feed">Ver o feed</a>'));
 }
 
 // ---------- vídeos em tela cheia ----------
 let veioDe = '#feed'; // Fechar volta para a tela de onde o vídeo abriu
 function telaReels() {
-  const videos = postsNaTela().filter(p => p.tipo === 'video' && p.midia);
+  const videos = postsDe('videos').filter(p => p.tipo === 'video' && p.midia && !D.escondidos.has(p.id));
   const vel = v => `${virgula(v)}x`, nomeVel = VELOCIDADES.find(([v]) => v === player.velocidade)[1];
-  return `<div class="reels" id="reels">
+  return `<div class="reels ${D.listas.get('videos')?.fim === false ? 'reels-mais' : ''}" id="reels">
     <div class="reels-topo"><strong>Vídeos</strong><div class="reels-ajustes">${!videos.length ? '' : `
       <button type="button" class="reels-bt ${player.som ? '' : 'reels-mudo'}" data-acao="som">${ic(player.som ? 'volume-2' : 'volume-x')}<span>${player.som ? 'Tirar som' : 'Ligar som'}</span></button>
       <button type="button" class="reels-bt" data-acao="vel-abrir" aria-expanded="${player.menu}" aria-label="Velocidade: ${nomeVel}">${ic('gauge')}<span>${vel(player.velocidade)}</span></button>`}
       <a class="reels-bt" href="${esc(veioDe)}">${ic('x')}<span>Fechar</span></a></div>
       ${player.menu ? `<div class="reels-vel" role="group" aria-label="Velocidade do vídeo">${VELOCIDADES.map(([v, nome]) =>
         `<button type="button" data-vel="${v}" aria-pressed="${v === player.velocidade}"><strong>${vel(v)}</strong>${nome}</button>`).join('')}</div>` : ''}</div>
-    ${!D.pronto ? '<p class="reels-espera">Carregando…</p>' : !videos.length ? vazio('video', 'Nenhum vídeo ainda.') : videos.map((p, i) => {
+    ${!D.pronto || !D.listas.has('videos') ? '<p class="reels-espera">Carregando…</p>' : !videos.length ? vazio('video', 'Nenhum vídeo ainda.') : videos.map((p, i) => {
       const a = pessoa(p.prof), meu = p.prof === U?.id, salvo = D.salvos.has(p.id);
       return `<article class="reel" id="reel-${p.id}" aria-label="Vídeo ${i + 1} de ${videos.length}: ${esc(a.nome)}">
         <div class="reel-player" data-fixo data-post="${esc(p.id)}" tabindex="0" role="button" aria-label="Pausar ou continuar o vídeo">
@@ -250,7 +351,8 @@ function telaReels() {
           <button class="acao ${p.curtiu ? 'ativo' : ''}" data-curtir="${esc(p.id)}" aria-pressed="${p.curtiu}">${ic('heart')}<span>Curtir</span><small>${p.curtidas}</small></button>
           <button class="acao" data-comentar="${esc(p.id)}" aria-expanded="${abertos.has(p.id)}">${ic('message-circle')}<span>Comentar</span><small>${p.coms.length}</small></button>
           <button class="acao ${salvo ? 'ativo-salvo' : ''}" data-salvar="${esc(p.id)}" aria-pressed="${salvo}">${ic('bookmark')}<span>${salvo ? 'Salvo' : 'Salvar'}</span></button>
-          <a class="acao" href="${meu ? '#perfil' : `#prof/${p.prof}`}">${ic('user')}<span>Perfil</span></a></div>
+          <button class="acao" data-compartilhar="post/${esc(p.id)}" aria-haspopup="dialog">${ic('share-2')}<span>Compartilhar</span></button>
+          <button class="acao" data-menu-post="${esc(p.id)}" aria-haspopup="dialog">${ic('ellipsis')}<span>Mais</span></button></div>
         <div class="reel-tempo" data-fixo><input type="range" min="0" max="1000" step="1" value="0" aria-label="Tempo do vídeo"><output aria-hidden="true"></output></div>
         ${abertos.has(p.id) ? `<div class="reel-comentarios">${comentariosPainel(p)}</div>` : ''}
       </article>`;
@@ -311,30 +413,37 @@ function buscar(txt) {
 
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------
 function perfilTopo(p, { capa, botao, numeros, local, nota, meu }) {
-  return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<div class="perfil-topo"><button class="perfil-voltar" data-acao="voltar">Voltar</button>${meu ? `<a class="perfil-voltar" href="#config">${ic('settings')}Configurações</a>` : ''}</div></div>
+  return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<div class="perfil-topo"><button class="perfil-voltar" data-acao="voltar">Voltar</button><button type="button" class="perfil-voltar perfil-ic" data-compartilhar="prof/${esc(p.id)}" aria-haspopup="dialog" aria-label="Compartilhar perfil">${ic('share-2')}</button>
+    ${meu ? `<a class="perfil-voltar" href="#config">${ic('settings')}Configurações</a>` : `<button type="button" class="perfil-voltar perfil-ic" data-menu-pessoa="${esc(p.id)}" aria-haspopup="dialog" aria-label="Mais opções do perfil">${ic('ellipsis-vertical')}</button>`}</div></div>
     <div class="perfil-corpo">${meu ? '' : botaoSeguir(p.id)}<span class="perfil-foto">${retrato(p, 112)}${meu ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
       <h1>${esc(p.nome)} ${selo(p)}</h1>${p.oficio ? `<p class="perfil-oficio">${esc(p.oficio)}</p>` : ''}
       ${nota || ''}<p class="perfil-local">${local}</p>${botao}
       ${numeros ? `<dl class="numeros">${numeros.map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>` : ''}</div></section>`;
 }
-const galeria = posts => posts.some(x => x.midia) ? `<div class="galeria">${posts.filter(x => x.midia).map(x => `<${x.tipo === 'video' ? `a href="#reels/${x.id}"` : 'span'} class="gal-item">${midiaHtml(x, 360)}${x.tipo === 'video' ? `<span class="gal-play">${ic('play')}</span>` : ''}<span class="gal-conta">${ic('heart')}${x.curtidas}</span></${x.tipo === 'video' ? 'a' : 'span'}>`).join('')}</div>` : '';
+const galeria = posts => posts.some(x => x.midia) ? `<div class="galeria">${posts.filter(x => x.midia).map(x => `<a class="gal-item" href="#${x.tipo === 'video' ? 'reels' : 'post'}/${esc(x.id)}" aria-label="Abrir ${x.tipo === 'video' ? 'o vídeo' : 'a publicação'}: ${esc(x.texto.slice(0, 60))}">${midiaHtml(x, 360)}${x.tipo === 'video' || x.fotos.length ? `<span class="gal-play">${ic(x.fotos.length ? 'images' : 'play')}</span>` : ''}<span class="gal-conta">${ic('heart')}${x.curtidas}</span></a>`).join('')}</div>` : '';
+// Quem ainda não escreveu a bio continua com a frase pronta; o preço aparece nos dois casos.
+function bioDe(p) {
+  const preco = p.aPartir ? `A partir de ${reais(p.aPartir)}${p.garantia ? `, com ${p.garantia >= 365 ? '1 ano' : p.garantia + ' dias'} de garantia` : ''}.` : '';
+  return p.bio ? `<p class="perfil-bio">${esc(p.bio)}${preco ? `\n${preco}` : ''}</p>` : `<p class="perfil-bio">${esc(p.oficio)} no bairro ${esc(p.bairro)}, em Uberlândia. ${preco}</p>`;
+}
+const portfolio = (chave, nada) => !D.listas.has(chave) ? '<p class="vazio">Carregando…</p>' : (galeria(postsDe(chave)) || `<p class="vazio">${nada}</p>`) + botaoMais(chave);
 function telaProf(id) {
   const p = pessoa(id);
   if (!p) return D.pronto ? cabeca('Perfil', { voltar: '#servicos' }) + vazio('user', 'Profissional não encontrado.') : carregando('Perfil');
   if (id === U?.id) { setTimeout(() => location.replace('#perfil')); return ''; }
-  const posts = D.posts.filter(x => x.prof === id), avs = D.avaliacoes.filter(a => a.profissional === id);
+  const chave = `pessoa:${id}`, avs = D.avaliacoes.filter(a => a.profissional === id);
   const km = distanciaKm(BAIRROS, meuBairro(), p.bairro);
   const podeAvaliar = U && D.agenda.some(a => a.cliente === U.id && a.profissional === id) && !avs.some(a => a.autor === U.id);
   return perfilTopo(p, {
-    capa: posts.find(x => x.midia),
+    capa: postsDe(chave).find(x => x.midia),
     nota: `<p class="perfil-nota">${estrela(p)} <span>(${p.avaliacoes} avaliações)</span></p>`,
     local: `<span>${ic('map-pin')}Bairro ${esc(p.bairro)} · ${km ? virgula(km) + ' km' : 'perto de você'}</span>`,
     botao: `<div class="perfil-botoes"><a class="btn btn-grande" href="#chat/${id}">${ic('message-circle')}Enviar mensagem</a>
       ${p.whatsapp ? `<a class="btn btn-grande btn-claro" href="${esc(linkWhatsapp(p.whatsapp, OLA_WHATS))}" target="_blank" rel="noopener">${ic('phone')}Chamar no WhatsApp</a>` : ''}</div>`,
-    numeros: [['Publicações', posts.length], ['Seguidores', D.seguindo.filter(s => s.seguido === id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === id).length], ['Avaliações', p.avaliacoes]],
-  }) + `<p class="perfil-bio">${esc(p.oficio)} no bairro ${esc(p.bairro)}, em Uberlândia.${p.aPartir ? ` A partir de ${reais(p.aPartir)}${p.garantia ? `, com ${p.garantia >= 365 ? '1 ano' : p.garantia + ' dias'} de garantia` : ''}.` : ''}</p>
+    numeros: [['Publicações', D.listas.get(chave)?.total ?? 0], ['Seguidores', D.seguindo.filter(s => s.seguido === id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === id).length], ['Avaliações', p.avaliacoes]],
+  }) + bioDe(p) + `
     <section class="bloco" aria-labelledby="t-port"><h2 id="t-port" class="bloco-titulo">${ic('briefcase')}Portfólio</h2>
-      ${galeria(posts) || '<p class="vazio">Ainda sem fotos no portfólio.</p>'}</section>
+      ${portfolio(chave, 'Ainda sem fotos no portfólio.')}</section>
     <section class="bloco" aria-labelledby="t-av"><div class="bloco-linha"><h2 id="t-av" class="bloco-titulo">${ic('star-cheia', 'estrela')}Avaliações (${p.avaliacoes})</h2>${p.avaliacoes ? `<span class="nota-grande">${virgula(p.nota.toFixed(1))}</span>` : ''}</div>
       ${podeAvaliar ? `<form id="form-avaliar" class="form cartao" data-prof="${id}"><p class="form-titulo">Como foi o serviço?</p>
         <label>Nota<select name="nota">${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${n} estrela${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
@@ -354,14 +463,14 @@ function telaChatLista() {
   const linha = id => {
     const ms = conversaCom(id), ult = ms[ms.length - 1], outro = pessoa(id), novas = ms.filter(m => m.para === U.id && !m.lida).length;
     const deMim = ult.de === U.id ? 'Você: ' : '';
-    const resumo = ult.tipo === 'orcamento' ? `Orçamento: ${reais(Number(ult.orcamento?.valor) || 0)}${ult.orcamento?.pago ? ' · pago' : ''}` : deMim + (ult.tipo === 'audio' ? `Áudio (${mmss(ult.dur)})` : ult.texto);
+    const resumo = ult.tipo === 'orcamento' ? `Orçamento: ${reais(Number(ult.orcamento?.valor) || 0)}${ult.orcamento?.pago ? ' · pago' : ''}` : deMim + (ult.tipo === 'audio' ? `Áudio (${mmss(ult.dur)})` : ult.tipo === 'foto' ? 'Foto' : ult.tipo === 'video' ? 'Vídeo' : ult.texto);
     return `<li><a href="#chat/${id}" class="${novas ? 'nao-lida' : ''}"><span class="avatar-online">${retrato(outro, 52)}</span>
       <span class="chat-txt"><strong>${esc(outro.nome)}</strong><small>${esc(resumo)}</small></span>
       <span class="chat-lado"><small>${esc(horaDe(ult.criado))}</small>${novas ? `<span class="conta-azul">${novas}</span>` : ''}</span></a></li>`;
   };
   return cabeca('Conversas', { direita: `<a class="cabeca-pill" href="#feed">Voltar</a>`, voltar: '',
       extra: `<label class="cabeca-busca"><span class="sr">Buscar conversas</span>${ic('search')}<input id="busca-chat" type="search" placeholder="Buscar conversas..." autocomplete="off" value="${esc(filtroChat)}"></label>` })
-    + (!ids.length ? vazio('message-circle', filtroChat ? 'Nenhuma conversa com esse nome.' : 'Nenhuma conversa ainda. Abra o perfil de um profissional e toque em “Enviar mensagem”.', filtroChat ? '' : '<a class="btn" href="#servicos">Procurar profissional</a>')
+    + (!ids.length ? vazio('message-circle', filtroChat ? 'Nenhuma conversa com esse nome.' : !D.pronto ? 'Carregando…' : 'Nenhuma conversa ainda. Abra o perfil de um profissional e toque em “Enviar mensagem”.', filtroChat ? '' : '<a class="btn" href="#servicos">Procurar profissional</a>')
       : `<h2 class="secao-chat">Todas as conversas</h2><ul class="lista-chat">${ids.map(linha).join('')}</ul>`);
 }
 
@@ -380,6 +489,14 @@ const bolhaAudio = m => `<div class="msg msg-audio ${m.de === U.id ? 'msg-eu' : 
   <button class="audio-play" type="button" data-audio="${esc(m.id)}" data-path="${esc(m.audio_path)}" data-dur="${m.dur}" aria-label="Ouvir áudio de ${mmss(m.dur)}">${ic('play')}</button>
   <span class="audio-barra"><span class="audio-feito"></span></span><span class="audio-tempo">${mmss(m.dur)}</span></div><small>${esc(horaDe(m.criado))}</small></div>`;
 
+// Foto e vídeo do chat: arquivo privado, aberto com link assinado; o banco só assina para as duas pessoas da conversa.
+function bolhaMidia(m) {
+  const url = D.midiaUrl.get(m.midia_path);
+  return `<div class="msg msg-midia ${m.de === U.id ? 'msg-eu' : ''}">${!url ? '<span class="msg-espera">Carregando…</span>'
+    : m.tipo === 'video' ? `<video src="${esc(url)}#t=0.1" controls playsinline preload="metadata"></video>`
+    : `<button type="button" data-ver-foto="${esc(m.midia_path)}" aria-label="Abrir a foto"><img src="${esc(url)}" alt="Foto da conversa" width="240" height="240"></button>`}<small>${esc(horaDe(m.criado))}</small></div>`;
+}
+
 let orcAberto = false;
 function telaChat(id) {
   if (!U) return precisaEntrar('Conversa', 'Entre na sua conta para mandar mensagem.');
@@ -390,10 +507,10 @@ function telaChat(id) {
   return `<header class="cabeca cabeca-chat"><div class="cabeca-linha"><a class="cabeca-voltar" href="#chat" aria-label="Voltar para conversas">${ic('arrow-left')}</a>
       <a class="chat-quem" ${outro.papel === 'profissional' ? `href="#prof/${id}"` : ''}><span class="avatar-online">${retrato(outro, 40)}</span><span><strong>${esc(outro.nome)}</strong><small>${esc(outro.oficio)} · ${esc(outro.bairro)}</small></span></a>
       <span class="chat-ics">${outro.whatsapp ? `<a class="cabeca-icbt" href="${esc(linkWhatsapp(outro.whatsapp, OLA_WHATS))}" target="_blank" rel="noopener" aria-label="Chamar no WhatsApp">${ic('phone')}</a>`
-        : `<button class="cabeca-icbt" data-ligar aria-label="Ligar">${ic('phone')}</button>`}</span></div></header>
+        : `<button class="cabeca-icbt" data-ligar aria-label="Ligar">${ic('phone')}</button>`}<button class="cabeca-icbt" data-menu-pessoa="${esc(id)}" aria-haspopup="dialog" aria-label="Mais opções da conversa">${ic('ellipsis-vertical')}</button></span></div></header>
     <div class="chat-corpo"><p class="chat-aviso">${ic('wallet')}${souPro ? 'Mande o orçamento aqui. O cliente paga pelo app e o serviço entra na agenda de vocês dois.' : 'O orçamento chega aqui na conversa e você paga pelo app, com Pix ou cartão.'}</p>
     <div class="mensagens" id="mensagens">${ms.length ? ms.map(m => m.tipo === 'orcamento' ? bolhaOrc(m, souPro)
-      : m.tipo === 'audio' ? bolhaAudio(m)
+      : m.tipo === 'audio' ? bolhaAudio(m) : m.midia_path ? bolhaMidia(m)
       : `<div class="msg ${m.de === U.id ? 'msg-eu' : ''}">${esc(m.texto)}<small>${esc(horaDe(m.criado))}</small></div>`).join('') : '<p class="vazio">Diga o que você precisa. A resposta chega aqui.</p>'}</div>
     ${!souPro && !ms.some(m => m.de === U.id) ? `<div class="rapidas" aria-label="Mensagens prontas">${['Quero um orçamento', 'Tem horário esta semana?', 'Quanto fica a visita?'].map(t => `<button class="chip chip-bt" data-rapida="${t}">${t}</button>`).join('')}</div>` : ''}
     ${souPro ? `<div class="orc-novo"><button class="btn btn-claro" data-acao="orc-abrir" aria-expanded="${orcAberto}">${ic('receipt-text')}Mandar orçamento</button>
@@ -404,7 +521,7 @@ function telaChat(id) {
     ${gravando?.id === id ? `<div class="chat-form chat-gravando" role="group" aria-label="Gravando áudio"><button class="btn btn-redondo btn-claro" type="button" data-acao="grav-cancelar" aria-label="Apagar áudio">${ic('trash-2')}</button>
       <span class="grav-ponto" aria-hidden="true"></span><span class="grav-txt" aria-live="off"><b id="grav-tempo">${mmss(segGravando())}</b>Gravando…</span>
       <button class="btn btn-redondo" type="button" data-acao="grav-enviar" aria-label="Enviar áudio">${ic('send')}</button></div>`
-    : `<form id="form-chat" class="chat-form"><label class="sr" for="msg">Mensagem</label><input id="msg" name="msg" autocomplete="off" maxlength="2000" placeholder="Digite uma mensagem..."><button class="btn btn-redondo" type="button" data-acao="grav-comecar" aria-label="Gravar áudio">${ic('mic')}</button><button class="btn btn-redondo" type="submit" aria-label="Enviar">${ic('send')}</button></form>`}`;
+    : `<form id="form-chat" class="chat-form"><label class="btn btn-redondo btn-claro chat-anexo">${ic('camera')}<input class="sr" type="file" id="arquivo-chat" accept="image/*,video/*" aria-label="Mandar foto ou vídeo"></label><label class="sr" for="msg">Mensagem</label><input id="msg" name="msg" autocomplete="off" maxlength="2000" placeholder="Digite uma mensagem..."><button class="btn btn-redondo" type="button" data-acao="grav-comecar" aria-label="Gravar áudio">${ic('mic')}</button><button class="btn btn-redondo" type="submit" aria-label="Enviar">${ic('send')}</button></form>`}`;
 }
 
 function marcarLidas(id) {
@@ -418,6 +535,24 @@ async function mandar(para, campos) {
   const { error } = await sb.from('mensagens').insert({ de: U.id, para, ...campos });
   if (error) { avisar(traduz(error)); return false; }
   await atualizar(); return true;
+}
+
+// A pessoa vê a foto ou o vídeo antes de mandar.
+let anexo = null; // { f, url, para }
+function escolherAnexo(f) {
+  if (!/^(image|video)\//.test(f.type)) return avisar('Escolha uma foto ou um vídeo.');
+  if (f.size > LIMITE_ARQUIVO) return avisar('Arquivo grande demais: até 20 MB.');
+  const para = location.hash.split('/')[1], url = URL.createObjectURL(f); anexo = { f, url, para };
+  abrirFolha(`Mandar para ${esc(pessoa(para)?.nome.split(' ')[0] || 'a conversa')}`, `<div class="folha-previa">${f.type.startsWith('video/') ? `<video src="${url}" controls playsinline></video>` : `<img src="${url}" alt="Foto escolhida">`}</div>
+    <button type="button" class="btn btn-grande" data-acao="mandar-anexo">${ic('send')}Enviar</button>`);
+}
+async function mandarAnexo() {
+  const a = anexo; if (!a) return;
+  fecharFolha(); avisar('Enviando…');
+  const video = a.f.type.startsWith('video/'), arq = video ? a.f : await reduzirFoto(a.f, 1600).catch(() => a.f);
+  const path = `${U.id}/${Date.now()}.${extensao(arq)}`, up = await sb.storage.from('conversas').upload(path, arq, { contentType: arq.type });
+  if (up.error) return avisar('Não deu para enviar. Confira a internet.');
+  if (await mandar(a.para, { tipo: video ? 'video' : 'foto', midia_path: path })) avisar(video ? 'Vídeo enviado.' : 'Foto enviada.');
 }
 
 // Áudio de verdade (parceira 14/12): o celular só abre o microfone em https (ou no localhost).
@@ -564,6 +699,9 @@ const pagamentoAvulso = (valor, oQue) => PIX_LIGADO
   ? `<p class="nota-pag">Custa ${centavos(valor)}, pago por Pix. ${oQue} assim que o pagamento é confirmado.</p><button class="btn btn-grande" type="submit">${ic('qr-code')}Pagar ${centavos(valor)} com Pix</button>`
   : `<p class="nota-pag">Vai custar ${centavos(valor)} por Pix. A cobrança ainda não está ligada nesta versão de teste, então por enquanto não dá para publicar.</p>`;
 let arquivoPub = null, previaPub = null; // arquivo escolhido na Nova Publicação
+const MAX_FOTOS = 10, LIMITE_ARQUIVO = 20 * 1024 * 1024;
+let fotosPub = []; // [{ f, url }]: as fotos do post, na ordem em que vão aparecer
+const soltarFotos = () => { fotosPub.forEach(x => URL.revokeObjectURL(x.url)); fotosPub = []; };
 function telaPublicar(tipo) {
   if (!U) return precisaEntrar('O que você quer publicar?', 'Entre na sua conta de profissional para publicar.');
   if (modo() !== 'profissional') return cabeca('O que você quer publicar?') + vazio('camera', 'Publicar é para quem presta serviço: fotos, vídeos e ofertas do seu trabalho.', '<button class="btn" data-modo="profissional">Sou profissional</button>');
@@ -592,8 +730,10 @@ function telaPublicar(tipo) {
       <div class="cabeca-titulo cabeca-centro"><h1>Nova Publicação</h1></div><button class="cabeca-pill pub-bt" type="submit">Publicar</button></div></header>
     <div class="pub-legenda"><label class="sr" for="legenda">Legenda</label><textarea id="legenda" name="texto" rows="3" maxlength="1000" placeholder="Escreva uma legenda para sua publicação..."></textarea>
       <div class="pub-linha"><small id="conta-legenda">0/1000 caracteres</small></div></div>
-    <div class="pub-galeria"><div class="pub-linha"><h2>${id === 'video' ? 'Vídeo' : 'Foto'}</h2><label class="btn btn-mini">${ic(id === 'video' ? 'video' : 'image')}Escolher${id === 'video' ? ' vídeo' : ' foto'}<input class="sr" type="file" id="arquivo-pub" accept="${id === 'video' ? 'video/*' : 'image/*'}"></label></div>
-      ${previaPub ? `<div class="post-midia">${id === 'video' ? `<video src="${previaPub}" muted playsinline controls></video>` : `<img src="${previaPub}" alt="Prévia da foto escolhida">`}</div>` : `<p class="vazio">Escolha ${id === 'video' ? 'um vídeo de até 20 MB' : 'uma foto'} do seu celular.</p>`}
+    <div class="pub-galeria"><div class="pub-linha"><h2>${id === 'video' ? 'Vídeo' : fotosPub.length > 1 ? `${fotosPub.length} fotos` : 'Fotos'}</h2>${fotosPub.length < MAX_FOTOS ? `<label class="btn btn-mini">${ic(id === 'video' ? 'video' : 'image')}${id === 'video' ? 'Escolher vídeo' : fotosPub.length ? 'Adicionar' : 'Escolher fotos'}<input class="sr" type="file" id="arquivo-pub" accept="${id === 'video' ? 'video/*' : 'image/*'}" ${id === 'video' ? '' : 'multiple'}></label>` : ''}</div>
+      ${id === 'video' ? (previaPub ? `<div class="post-midia"><video src="${previaPub}" muted playsinline controls></video></div>` : '<p class="vazio">Escolha um vídeo de até 20 MB do seu celular.</p>')
+        : fotosPub.length ? `<ol class="previas">${fotosPub.map((x, i) => `<li><img src="${x.url}" alt="Foto ${i + 1}"><span class="carrossel-conta">${i + 1}</span><button type="button" class="previa-tirar" data-tirar-foto="${i}" aria-label="Tirar a foto ${i + 1}">${ic('x')}</button></li>`).join('')}</ol>`
+        : `<p class="vazio">Escolha até ${MAX_FOTOS} fotos do seu celular. Com mais de uma, quem vê passa para o lado.</p>`}
       <p class="nota-pag">Assinante ${NOME_PLANO[U.plano]}: aparece no feed de todo mundo.</p></div></form>`;
 }
 
@@ -604,19 +744,22 @@ function telaNotificacoes() {
   const lista = notifs().sort((a, b) => (b.criado || '').localeCompare(a.criado || ''));
   if (D.pronto) localStorage.setItem(VISTO, new Date().toISOString());
   const linha = n => {
-    const quem = pessoa(n.seguiu || n.autor), nova = n.criado && n.criado > visto && n.autor !== U.id;
-    if (!quem) return '';
+    const quem = pessoa(n.autor), nova = n.criado && n.criado > visto && n.autor !== U.id, post = D.nov.posts.get(n.post);
+    if (!quem && n.tipo !== 'curtida') return '';
+    const [icone, cor, txt] = { comentario: ['message-circle', 'b-verde', `${n.resposta ? 'respondeu você' : 'comentou'}: “${esc(n.texto)}”`], curtida: ['heart-cheio', 'b-vermelho', 'Seu post recebeu curtida nova'],
+      seguiu: ['user-plus', 'b-azul', 'começou a seguir você'], aviso: ['megaphone', 'b-laranja', esc(n.texto)] }[n.tipo];
     // Aviso de prestador: a foto pequena fica à direita da mensagem, nunca embaixo (parceira 17/12 17:56).
-    const mini = n.aviso ? n.foto : n.post?.midia && n.post.tipo === 'foto' ? n.post.midia : null;
-    const txt = n.seguiu ? 'começou a seguir você' : n.aviso ? esc(n.texto) : `comentou: “${esc(n.texto)}”`;
-    return `<li class="notif ${nova ? 'notif-nova' : ''} ${n.aviso ? 'notif-aviso' : ''}"><a class="notif-av" href="#prof/${esc(quem.id)}" aria-label="Perfil de ${esc(quem.nome)}">${retrato(quem, 52)}<span class="notif-badge ${n.seguiu ? 'b-azul' : n.aviso ? 'b-laranja' : 'b-verde'}">${ic(n.seguiu ? 'user-plus' : n.aviso ? 'megaphone' : 'message-circle')}</span></a>
-      <div class="notif-txt"><p><strong>${esc(quem.nome)}</strong> ${txt}</p>${n.criado ? `<small>${esc(quando(n.criado))}</small>` : ''}</div>
+    const mini = n.tipo === 'aviso' ? n.foto : post?.tipo === 'foto' ? midiaSegura(post.midia_url) : null;
+    const corpo = `<p>${quem ? `<strong>${esc(quem.nome)}</strong> ` : ''}${txt}</p>${n.criado ? `<small>${esc(quando(n.criado))}</small>` : ''}`;
+    return `<li class="notif ${nova ? 'notif-nova' : ''} ${n.tipo === 'aviso' ? 'notif-aviso' : ''}">${quem ? `<a class="notif-av" href="#prof/${esc(quem.id)}" aria-label="Perfil de ${esc(quem.nome)}">${retrato(quem, 52)}<span class="notif-badge ${cor}">${ic(icone)}</span></a>`
+        : `<span class="notif-av notif-curtida" aria-hidden="true">${ic(icone)}</span>`}
+      ${post ? `<a class="notif-txt" href="#post/${esc(post.id)}">${corpo}</a>` : `<div class="notif-txt">${corpo}</div>`}
       <div class="notif-lado">${mini ? `<img class="notif-mini" src="${esc(mini)}" alt="">` : ''}${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`;
   };
   const chats = chatNaoLidas();
   return cabeca('Notificações')
     + (chats ? `<p class="chat-aviso"><a href="#chat">${ic('message-circle')}Você tem mensagem nova de ${chats} pessoa${chats > 1 ? 's' : ''} no Chat</a></p>` : '')
-    + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, seguidores e avisos dos profissionais aparecem nesta tela.'));
+    + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, curtidas, seguidores e avisos dos profissionais aparecem nesta tela.'));
 }
 
 // ---------- meu perfil e plano ----------
@@ -632,7 +775,7 @@ function telaPerfil() {
   if (U?.semPerfil) return cabeca('Perfil') + `<div class="conteudo"><h2 class="titulo-secao">Falta pouco</h2><p class="sub">Sua conta (${esc(U.email)}) está criada. Complete o cadastro.</p>
     <form id="form-completar" class="form"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" autocomplete="name"></label>
       <label>Bairro<select name="bairro">${opcoesBairro('Centro')}</select></label>${escolhaPapel()}</div><button class="btn btn-grande" type="submit">Salvar</button></form>
-    <button class="btn btn-texto" data-acao="sair">${ic('log-out')}Sair</button></div>`;
+    <button class="btn btn-texto" data-acao="sair">${ic('log-out')}Sair</button><a class="btn btn-texto btn-perigo" href="#config/apagar">Apagar conta</a></div>`;
   if (!U) {
     const criar = modoConta === 'criar';
     return cabeca('Perfil') + `<div class="conteudo"><div class="abas" role="group" aria-label="Conta">${[['criar', 'Criar conta'], ['entrar', 'Já tenho conta']].map(([m, t]) => `<button data-conta="${m}" aria-pressed="${modoConta === m}">${t}</button>`).join('')}</div>
@@ -644,38 +787,63 @@ function telaPerfil() {
       <label class="aceite"><input type="checkbox" name="aceite" required><span>Li e aceito os termos de uso e a política de privacidade</span></label>
       <p class="nota-pag">Leia os <a href="#termos" target="_blank" rel="noopener">Termos de uso</a> e a <a href="#privacidade" target="_blank" rel="noopener">Política de privacidade</a> (abrem em outra aba).</p>` : ''}</div>
       <button class="btn btn-grande" type="submit">${criar ? 'Criar conta' : 'Entrar'}</button></form>
+      ${criar || !SENHA_POR_EMAIL ? '' : '<a class="btn btn-texto btn-grande" href="#esqueci">Esqueci a senha</a>'}
       <p class="nota-pag">Versão de teste do ServiçosJá. Seu e-mail não aparece para ninguém.</p></div>`;
   }
-  const me = eu(), meus = D.posts.filter(p => p.prof === U.id);
+  const me = eu(), chave = `pessoa:${U.id}`, total = ch => D.listas.get(ch)?.total ?? 0;
   return perfilTopo(me, {
     meu: true,
     local: `<span>${ic('map-pin')}${esc(U.bairro)} · Uberlândia</span>`,
     botao: modo() === 'profissional' ? `<a class="btn btn-grande" href="#publicar">${ic('plus')}Publicar trabalho</a>` : `<a class="btn btn-grande" href="#servicos">${ic('search')}Procurar serviço</a>`,
-    numeros: modo() === 'profissional' ? [['Publicações', meus.length], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id).length]] : null,
-  }) + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>
+    numeros: modo() === 'profissional' ? [['Publicações', total(chave)], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id).length]] : null,
+  }) + (me.bio ? bioDe(me) : '<p class="perfil-bio"><a href="#config/dados">Escreva a sua bio</a></p>') + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>
     <section class="bloco"><h2 class="bloco-titulo">Acesso Rápido</h2><div class="acesso">
-      ${[['heart', 'Favoritos', postsDaLista('favoritos').length, '#favoritos'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', postsDaLista('salvos').length, '#salvos']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
-    ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${galeria(meus) || '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>` : ''}`;
+      ${[['heart', 'Favoritos', total('favoritos'), '#favoritos'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', total('salvos'), '#salvos']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
+    ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${portfolio(chave, 'Você ainda não publicou. <a href="#publicar">Publicar agora</a>')}</section>` : ''}`;
 }
 const alternar = () => `<button role="radio" aria-checked="${modo() === 'cliente'}" data-modo="cliente">Quero contratar</button>
   <button role="radio" aria-checked="${modo() === 'profissional'}" data-modo="profissional">Sou profissional</button>`;
 
+// ---------- senha: esqueci e trocar ----------
+let senhaPedida = '';
+function telaEsqueci() {
+  return cabeca('Esqueci a senha', { voltar: '#perfil' }) + `<div class="conteudo">${senhaPedida ? `<div class="pix-fim pix-bom" role="status">${ic('circle-check')}<h2>Confira o seu e-mail</h2>
+      <p>Se ${esc(senhaPedida)} tem conta aqui, a mensagem chega em alguns minutos. Toque no link dela para escolher a senha nova. Não achou? Olhe também o spam.</p><button class="btn btn-claro" data-acao="outro-email">Tentar outro e-mail</button></div>`
+    : `<p class="sub">Diga o e-mail da sua conta. Mandamos um link para você escolher uma senha nova.</p>
+    <form id="form-esqueci" class="form"><div class="cartao"><label>E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label></div><button class="btn btn-grande" type="submit">Mandar o link</button></form>`}</div>`;
+}
+function telaNovaSenha() {
+  if (!U) return D.sessaoLida ? precisaEntrar('Senha nova', 'Entre na sua conta para trocar a senha.') : carregando('Senha nova', '#perfil');
+  return cabeca('Senha nova', { voltar: '#config' }) + `<form id="form-senha" class="form conteudo"><p class="sub">Escolha a senha nova da conta ${esc(U.email)}.</p><div class="cartao">
+    <label>Senha nova<input name="senha" type="password" required minlength="6" autocomplete="new-password" placeholder="Pelo menos 6 caracteres"></label>
+    <label>Repita a senha nova<input name="repete" type="password" required minlength="6" autocomplete="new-password"></label></div><button class="btn btn-grande" type="submit">Salvar senha</button></form>`;
+}
+
 // ---------- configurações: tudo num botão só, no alto do perfil ----------
 const paiConfig = () => U ? '#config' : '#perfil'; // Planos, anúncio e termos também abrem sem conta
 function telaConfig(arg) {
-  const titulo = arg === 'dados' ? 'Seus dados' : 'Configurações', prof = modo() === 'profissional';
+  const titulo = { dados: 'Seus dados', bloqueados: 'Pessoas bloqueadas', apagar: 'Apagar conta' }[arg] || 'Configurações', prof = modo() === 'profissional';
   if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para abrir as configurações.') : carregando(titulo, '#perfil');
-  if (arg === 'dados' && prof) return cabeca(titulo, { voltar: '#config', sub: 'Aparecem no seu perfil e na busca' }) + `<form id="form-dados" class="form conteudo"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
-        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${camposProf(eu())}
-        ${bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
+  if (arg === 'dados') return cabeca(titulo, { voltar: '#config', sub: prof ? 'Aparecem no seu perfil e na busca' : 'Aparecem no seu perfil' }) + `<form id="form-dados" class="form conteudo"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
+        <label>Bio<textarea name="bio" rows="4" maxlength="300" placeholder="${prof ? 'Ex.: Pinto casas há 12 anos. Atendo aos sábados e deixo tudo limpo.' : 'Conte um pouco sobre você'}">${esc(U.bio || '')}</textarea><small class="dica">Até 300 letras. Fica embaixo do seu nome, no perfil.</small></label>
+        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${prof ? camposProf(eu()) : ''}
+        ${prof && bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
           <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}</div><button class="btn btn-grande" type="submit">Salvar</button></form>`;
+  if (arg === 'bloqueados') return cabeca(titulo, { voltar: '#config' }) + (!D.bloqueados ? '<p class="vazio">Carregando…</p>' : !D.bloqueados.length ? vazio('ban', 'Você não bloqueou ninguém. Para bloquear, toque nos três pontinhos do post, do perfil ou da conversa.')
+    : `<ul class="lista-bloq">${D.bloqueados.map(b => `<li>${retrato({ id: b.id, nome: b.nome, foto: midiaSegura(b.foto_url) }, 48)}<strong>${esc(b.nome)}</strong><button type="button" class="btn btn-claro btn-mini" data-desbloquear="${esc(b.id)}">Desbloquear</button></li>`).join('')}</ul>`);
+  if (arg === 'apagar') return cabeca(titulo, { voltar: U.semPerfil ? '#perfil' : '#config' }) + `<form id="form-apagar" class="form conteudo"><div class="cartao"><p><strong>Isto não tem volta.</strong></p>
+      <p>Saem do ar o seu perfil, os posts, os comentários, as curtidas, a agenda e as avaliações. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
+      <p>Ficam guardados, sem o seu nome, o registro dos pagamentos, porque a lei pede, e as denúncias que você fez.</p>
+      <label>Para confirmar, escreva APAGAR<input name="confirma" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label></div>
+      <button class="btn btn-grande btn-perigo-cheio" type="submit">${ic('trash-2')}Apagar minha conta</button><a class="btn btn-claro btn-grande" href="${U.semPerfil ? '#perfil' : '#config'}">Não apagar</a><p class="nota-pag">Conta: ${esc(U.email)}</p></form>`;
   const linhas = [
-    ...(prof ? [['config/dados', 'pencil', 'Seus dados'], ['painel', 'trending-up', `Painel${ehPro() ? '' : ' · Pro'}`]] : []),
+    ['config/dados', 'pencil', 'Seus dados'], ...(prof ? [['painel', 'trending-up', `Painel${ehPro() ? '' : ' · Pro'}`]] : []),
     ['planos', 'crown', assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'], ['anunciar', 'megaphone', 'Anunciar no ServiçosJá'],
+    ['nova-senha', 'lock', 'Trocar senha'], ['config/bloqueados', 'ban', 'Pessoas bloqueadas'],
     ['termos', 'file-text', 'Termos de uso'], ['privacidade', 'shield-check', 'Política de privacidade'],
   ];
   return cabeca(titulo, { voltar: '#perfil' }) + `<ul class="lista-links">${linhas.map(([h, i, nome]) => `<li><a href="#${h}">${ic(i)}<span>${nome}</span>${ic('chevron-right', 'seta')}</a></li>`).join('')}</ul>
-    <div class="perfil-rodape"><button class="btn btn-claro" data-acao="sair">${ic('log-out')}Sair</button><p class="nota-pag">Conta: ${esc(U.email)}</p></div>`;
+    <div class="perfil-rodape"><button class="btn btn-claro" data-acao="sair">${ic('log-out')}Sair</button><a class="btn btn-texto btn-perigo" href="#config/apagar">Apagar conta</a><p class="nota-pag">Conta: ${esc(U.email)}</p></div>`;
 }
 
 let querPlano = null;
@@ -823,24 +991,35 @@ function esperarPix() { // lê a cobrança a cada 5 s enquanto a tela está aber
 
 // ---------- painel do Pro (parceira 17/12 17:54: "um painel pequeno mas direto") ----------
 // Entrega = o post apareceu no feed daquela pessoa; a RLS só entrega estas linhas ao dono, e só no Pro.
-const P = { entregas: [], visitas: [], lido: false };
+const P = { entregas: [], visitas: [], curtiram: [], lido: false };
 async function lerPainel() {
-  const [en, vi] = await Promise.all([
+  const quem = U.id;
+  const [en, vi, cu] = await Promise.all([
     sb.from('entregas').select('post,usuario,criado'),
     sb.from('visitas').select('visitante,dia,criado').order('criado', { ascending: false }),
+    sb.rpc('quem_curtiu'), // o banco só responde ao dono Pro
   ]);
-  P.entregas = en.error ? [] : en.data; P.visitas = vi.error ? [] : vi.data; P.lido = true;
+  if (quem !== U?.id) return;
+  P.curtiram = cu.error ? [] : cu.data; P.entregas = en.error ? [] : en.data; P.visitas = vi.error ? [] : vi.data; P.lido = true;
 }
 const jaEntregue = new Set(), jaVisitou = new Set();
 // Troca de conta na mesma aba: o painel e os registros da conta anterior não passam para a nova (achado do Codex 17/12).
-const limparPainel = () => { P.entregas = []; P.visitas = []; P.lido = false; jaEntregue.clear(); jaVisitou.clear(); };
-// shortcut: registra ao desenhar o feed (todos os posts aparecem de uma vez); com paginação, registrar só o que entra na tela.
+const limparPainel = () => { P.entregas = []; P.visitas = []; P.curtiram = []; P.lido = false; jaEntregue.clear(); jaVisitou.clear(); entregues = []; };
+// Entregue = o post apareceu na tela da pessoa, não só carregou.
+let entregues = [], esperaEntrega;
+const olheiroEntrega = new IntersectionObserver(es => {
+  for (const e of es) {
+    const id = e.target.id.replace(/^(post|reel)-/, '');
+    if (e.isIntersecting && D.posts.get(id)?.prof !== U?.id && !jaEntregue.has(id)) { jaEntregue.add(id); entregues.push(id); }
+  }
+  if (!entregues.length) return;
+  clearTimeout(esperaEntrega); const de = U?.id;
+  esperaEntrega = setTimeout(() => { const ids = entregues; entregues = [];
+    if (de && de === U?.id) sb.rpc('registrar_entregas', { p_posts: ids }).then(({ error }) => error && console.warn(error.message)); }, 600); // o banco ignora o repetido
+}, { threshold: 0.2 });
 function registrarEntregas() {
-  if (!U || U.semPerfil) return;
-  const novos = postsDoFeed().filter(p => p.prof !== U.id && !jaEntregue.has(p.id));
-  if (!novos.length) return;
-  novos.forEach(p => jaEntregue.add(p.id));
-  sb.rpc('registrar_entregas', { p_posts: novos.map(p => p.id) }).then(({ error }) => error && console.warn(error.message)); // o banco ignora o repetido
+  olheiroEntrega.disconnect();
+  if (U && !U.semPerfil) document.querySelectorAll('.post[id], .reel').forEach(x => olheiroEntrega.observe(x));
 }
 function registrarVisita(id) {
   if (!U || U.semPerfil || id === U.id || jaVisitou.has(id) || !pessoa(id)) return;
@@ -851,7 +1030,7 @@ function telaPainel() {
   if (!U) return precisaEntrar('Painel', 'Entre na sua conta para ver o seu painel.');
   if (!ehPro()) return cabeca('Painel', { voltar: '#config' }) + vazio('trending-up', 'O painel é do plano Pro: para quantos perfis seu post foi entregue, quem recebeu, quem curtiu e quem visitou seu perfil.', '<a class="btn" href="#planos">Conheça o Pro</a>');
   if (!P.lido) return carregando('Painel', '#config');
-  const meus = D.posts.filter(p => p.prof === U.id);
+  const chave = `pessoa:${U.id}`, meus = postsDe(chave);
   const perfis = new Set(P.entregas.map(e => e.usuario)), visitantes = [...new Set(P.visitas.map(v => v.visitante))];
   const nomes = ids => ids.map(pessoa).filter(Boolean).map(q => `<li><a href="#prof/${esc(q.id)}">${retrato(q, 32)}<span>${esc(q.nome)}</span></a></li>`).join('');
   const lista = (ids, vazioTxt) => ids.length ? `<ul class="painel-nomes">${nomes(ids)}</ul>` : `<p class="vazio">${vazioTxt}</p>`;
@@ -859,10 +1038,10 @@ function telaPainel() {
     return `<details class="painel-post"><summary>${p.midia ? midiaHtml(p, 56, 'painel-mini') : `<span class="painel-mini">${ic('image')}</span>`}
       <span class="painel-post-txt"><strong>${esc(p.texto || 'Publicação')}</strong><small>Entregue para ${rec.length} perfil${rec.length === 1 ? '' : 's'} · ${p.curtidas} curtida${p.curtidas === 1 ? '' : 's'}</small></span>${ic('chevron-down', 'seta')}</summary>
       <h3 class="painel-sub">Receberam</h3>${lista(rec, 'Ainda não apareceu no feed de ninguém.')}
-      <h3 class="painel-sub">Curtiram</h3>${lista(p.curtiram, 'Ninguém curtiu ainda.')}</details>`; };
+      <h3 class="painel-sub">Curtiram</h3>${lista(P.curtiram.filter(c => c.post === p.id).map(c => c.usuario), 'Ninguém curtiu ainda.')}</details>`; };
   return cabeca('Painel', { voltar: '#config', sub: 'Plano Pro' }) + `<div class="conteudo">
-    <dl class="numeros cartao">${[['Entregas', P.entregas.length], ['Perfis alcançados', perfis.size], ['Curtidas', meus.reduce((s, p) => s + p.curtidas, 0)], ['Visitas ao perfil', P.visitas.length]].map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>
-    <section class="bloco"><h2 class="bloco-titulo">${ic('image')}Seus posts</h2>${meus.length ? meus.map(post).join('') : '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>
+    <dl class="numeros cartao">${[['Entregas', P.entregas.length], ['Perfis alcançados', perfis.size], ['Curtidas', P.curtiram.length], ['Visitas ao perfil', P.visitas.length]].map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>
+    <section class="bloco"><h2 class="bloco-titulo">${ic('image')}Seus posts</h2>${meus.length ? meus.map(post).join('') + botaoMais(chave) : '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>
     <section class="bloco"><h2 class="bloco-titulo">${ic('eye')}Quem visitou seu perfil</h2>${lista(visitantes, 'Ninguém visitou ainda.')}</section></div>`;
 }
 
@@ -881,7 +1060,68 @@ function telaTexto(qual) {
     <article class="texto-legal">${textos[qual] ?? '<p class="vazio">Carregando…</p>'}</article></div>`;
 }
 
+// ---------- folha que sobe de baixo: três pontinhos, compartilhar, denunciar, bloquear, editar ----------
+const folha = $('#folha');
+const linkDe = rota => `${location.origin}${location.pathname}#${rota}`;
+function abrirFolha(titulo, corpo) {
+  folha.innerHTML = `<div class="folha-caixa"><header><h2 id="folha-titulo">${titulo}</h2><button type="button" class="folha-x" data-acao="fechar-folha" aria-label="Fechar">${ic('x')}</button></header>${corpo}</div>`;
+  if (!folha.open) folha.showModal();
+}
+const fecharFolha = () => { if (folha.open) folha.close(); };
+folha.addEventListener('close', () => { folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
+folha.addEventListener('click', e => { if (e.target === folha) fecharFolha(); }); // tocou fora
+const opcoes = linhas => `<ul class="folha-opcoes">${linhas.map(([icone, nome, dados, perigo]) => `<li><button type="button" class="${perigo ? 'perigo' : ''}" ${dados}>${ic(icone)}${nome}</button></li>`).join('')}</ul>`;
+const primeiroNome = id => esc(pessoa(id)?.nome.split(' ')[0] || 'esta pessoa');
+function menuPost(p) {
+  const id = esc(p.id);
+  abrirFolha('Opções do post', opcoes(p.prof === U?.id
+    ? [['pencil', 'Editar texto', `data-editar="${id}"`], ['share-2', 'Compartilhar', `data-compartilhar="post/${id}"`], ['trash-2', 'Apagar post', `data-apagar-post="${id}"`, true]]
+    : [['share-2', 'Compartilhar', `data-compartilhar="post/${id}"`], ['eye-off', 'Não mostrar mais', `data-esconder="${id}"`], ['flag', 'Denunciar', `data-denunciar="post/${id}"`, true], ['ban', `Bloquear ${primeiroNome(p.prof)}`, `data-bloquear="${esc(p.prof)}"`, true]]));
+}
+const menuPessoa = id => abrirFolha(esc(pessoa(id)?.nome || 'Opções'), opcoes([['share-2', 'Compartilhar perfil', `data-compartilhar="prof/${esc(id)}"`],
+  ['flag', 'Denunciar', `data-denunciar="perfil/${esc(id)}"`, true], ['ban', `Bloquear ${primeiroNome(id)}`, `data-bloquear="${esc(id)}"`, true]]));
+function folhaCompartilhar(rota) {
+  const [tipo, id] = rota.split('/'), quem = pessoa(tipo === 'post' ? D.posts.get(id)?.prof : id)?.nome || '', link = linkDe(rota);
+  const texto = tipo === 'post' ? `Olha este trabalho de ${quem} no ServiçosJá: ${link}` : `Conheça ${quem} no ServiçosJá: ${link}`;
+  abrirFolha(tipo === 'post' ? 'Compartilhar post' : 'Compartilhar perfil', `<ul class="folha-opcoes"><li><a href="https://wa.me/?text=${encodeURIComponent(texto)}" target="_blank" rel="noopener" data-acao="fechar-folha">${ic('message-circle')}Mandar no WhatsApp</a></li>
+    <li><button type="button" data-copiar="${esc(link)}">${ic('link')}Copiar link</button></li>
+    ${navigator.share ? `<li><button type="button" data-mandar="${esc(texto)}">${ic('share-2')}Outros aplicativos</button></li>` : ''}</ul>`);
+}
+const MOTIVOS = [['golpe', 'Golpe ou cobrança falsa'], ['falso', 'Perfil ou trabalho falso'], ['ofensa', 'Ofensa ou ameaça'], ['nudez', 'Nudez ou sexo'], ['violencia', 'Violência ou perigo'], ['outro', 'Outro motivo']];
+const folhaDenunciar = alvo => abrirFolha('Por que você quer denunciar?', '<p class="folha-txt">A pessoa não fica sabendo que foi você.</p>'
+  + opcoes(MOTIVOS.map(([m, nome]) => ['flag', nome, `data-motivo="${m}" data-alvo="${esc(alvo)}"`])));
+const folhaBloquear = id => abrirFolha(`Bloquear ${primeiroNome(id)}?`, `<p class="folha-txt">Vocês deixam de ver o perfil e os posts um do outro e não trocam mais mensagens. ${primeiroNome(id)} não recebe aviso.</p>
+  <p class="folha-txt">Para desfazer: Perfil, Configurações, Pessoas bloqueadas.</p><button type="button" class="btn btn-grande btn-perigo-cheio" data-bloquear-sim="${esc(id)}">${ic('ban')}Bloquear</button><button type="button" class="btn btn-claro btn-grande" data-acao="fechar-folha">Cancelar</button>`);
+const folhaEditar = p => abrirFolha('Editar texto', `<form id="form-editar" class="form" data-post="${esc(p.id)}"><label class="sr" for="editar-texto">Texto do post</label><textarea id="editar-texto" name="texto" rows="5" required maxlength="1000">${esc(p.texto)}</textarea><button class="btn btn-grande" type="submit">Salvar</button></form>`);
+// Sem conta: leva para entrar, em vez de abrir uma opção que o banco recusaria.
+function comConta() { if (U && !U.semPerfil) return true; fecharFolha(); avisar('Entre na sua conta primeiro.'); location.hash = '#perfil'; return false; }
+// Tira da pasta pública os arquivos do post que saiu. O que falhar (sem internet) fica anotado no aparelho e sai na próxima vez que o app abrir.
+const SOBRAS = 'servicosja-arquivos-a-apagar';
+async function apagarFotos(urls = []) {
+  const todos = [...new Set([...JSON.parse(localStorage.getItem(SOBRAS) || '[]'), ...urls.filter(Boolean).map(u => decodeURIComponent(u.slice(FOTOS_PUB.length)))])];
+  const meus = todos.filter(x => x.startsWith(U?.id + '/')); if (!meus.length) return;
+  localStorage.setItem(SOBRAS, JSON.stringify(todos));
+  const { error } = await sb.storage.from('fotos').remove(meus);
+  if (!error) localStorage.setItem(SOBRAS, JSON.stringify(todos.filter(x => !meus.includes(x))));
+}
+async function mudou(pedido, feito) { // grava, relê e avisa
+  const { error } = await pedido; fecharFolha();
+  if (error) { avisar(traduz(error)); return false; }
+  await atualizar(); if (feito) avisar(feito); return true;
+}
+
 // ---------- roteador ----------
+const TELAS = {
+  feed: () => telaFeed(), reels: () => telaReels(), ofertas: () => telaOfertas(), servicos: arg => telaServicos(arg), prof: arg => telaProf(arg), post: arg => telaPost(arg),
+  chat: arg => arg ? telaChat(arg) : telaChatLista(), pagar: arg => telaPagar(arg), agenda: () => telaAgenda(), publicar: arg => telaPublicar(arg), notificacoes: () => telaNotificacoes(),
+  perfil: () => telaPerfil(), salvos: () => telaLista('salvos'), favoritos: () => telaLista('favoritos'), config: arg => telaConfig(arg), ...(SENHA_POR_EMAIL && { esqueci: () => telaEsqueci() }), 'nova-senha': () => telaNovaSenha(),
+  pix: () => telaPix(), planos: () => telaPlanos(), anunciar: () => telaAnunciar(), painel: () => telaPainel(), termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
+};
+// Os vídeos começam na ordem em que estavam no feed; os próximos vêm do banco. Aberto por link, a lista nasce vazia e o banco preenche.
+function abrirVideos(arg) {
+  const doFeed = postsDe('feed').filter(p => p.tipo === 'video' && p.midia).map(p => p.id), ids = D.posts.has(arg) && !doFeed.includes(arg) ? [arg, ...doFeed] : doFeed;
+  ids.length ? D.listas.set('videos', { ids, total: 0, fim: false }) : D.listas.delete('videos');
+}
 // Passa a tela velha para a nova mexendo só no que mudou: vídeo tocando não para nem pisca. Quem tem data-fixo cuida de si (video.js).
 function ajustar(velho, novo) {
   if (velho.hasAttribute('data-fixo') && novo.hasAttribute('data-fixo')) return;
@@ -900,25 +1140,25 @@ function ajustar(velho, novo) {
   while (velho.childNodes.length > filhos.length) velho.lastChild.remove();
 }
 function render() {
-  const [rota, qs] = (location.hash.slice(1) || 'feed').split('?');
-  const q = new URLSearchParams(qs || '');
-  const [nome, arg] = rota.split('/');
-  const telas = {
-    feed: telaFeed, reels: telaReels, ofertas: telaOfertas, servicos: () => telaServicos(arg), prof: () => telaProf(arg),
-    chat: () => arg ? telaChat(arg) : telaChatLista(), pagar: () => telaPagar(arg), agenda: telaAgenda,
-    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, salvos: () => telaLista('salvos'), favoritos: () => telaLista('favoritos'), config: () => telaConfig(arg), pix: telaPix, planos: telaPlanos, anunciar: telaAnunciar, painel: telaPainel,
-    termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
-  };
-  const n = telas[nome] ? nome : 'feed';
-  if (U?.semPerfil && n !== 'perfil') { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
+  esquecerOutraConta();
+  const [n, arg, q] = rotaAtual();
+  if (U?.semPerfil && n !== 'perfil' && n !== 'nova-senha' && !(n === 'config' && arg === 'apagar')) { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
   if (n !== 'publicar' && n !== 'anunciar' && previaPub) { URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; }
+  if (n !== 'publicar') soltarFotos();
   if (n !== 'reels') veioDe = location.hash || '#feed';
+  if (n !== 'reels' && n !== 'post') antesDoPost = location.hash || '#feed';
   document.body.dataset.tela = n;
   const tela = $('#tela');
   const mesma = render.ultima === location.hash;
   const parcial = mesma && !!tela.querySelector('video, [data-fixo]'), tinhaReel = !!$('.reel');
   const rolagem = window.scrollY, rolReels = $('#reels')?.scrollTop;
-  if (!mesma) { ordemTela = []; player.menu = false; }
+  if (!mesma) {
+    fecharFolha(); respondendo = null; player.menu = false;
+    if (n === 'feed' && D.listas.has('feed')) D.listas.get('feed').velha = true; // voltou ao feed: mostra o que já tinha e pede de novo
+    if (n === 'reels') abrirVideos(arg);
+    if (n === 'post') abertos.add(arg); // aberto sozinho, o post já mostra os comentários
+    if (n === 'esqueci') senhaPedida = '';
+  }
   // Re-render na mesma tela guarda o que a pessoa está digitando.
   const ativo = document.activeElement;
   const enviado = ativo?.form?.hasAttribute('data-limpar');
@@ -926,7 +1166,7 @@ function render() {
   const chave = c => `${c.form.id || c.form.className}|${c.form.dataset.post || ''}|${c.name}`;
   const caixa = c => c.type === 'checkbox'; // caixa guarda o marcado, não o value
   const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chave(c), caixa(c) ? c.checked : c.value])) : null;
-  if (parcial) { const nova = tela.cloneNode(false); nova.innerHTML = telas[n](); ajustar(tela, nova); } else tela.innerHTML = telas[n]();
+  if (parcial) { const nova = tela.cloneNode(false); nova.innerHTML = TELAS[n](arg); ajustar(tela, nova); } else tela.innerHTML = TELAS[n](arg);
   if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c[caixa(c) ? 'checked' : 'value'] = campos.get(chave(c)); });
   if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); if (digitando[0] === 'busca') buscar(digitando[1]); } }
   const leg = $('#legenda'); if (leg) $('#conta-legenda').textContent = `${leg.value.length}/1000 caracteres`;
@@ -939,6 +1179,7 @@ function render() {
   pintarAudio();
   cuidarVideos();
   if (n === 'pix') esperarPix();
+  olheiroFim.disconnect(); tela.querySelectorAll('.mais, .reels-mais .reel:nth-last-child(-n+2)').forEach(x => olheiroFim.observe(x));
   if (D.pronto && (n === 'feed' || n === 'reels')) registrarEntregas();
   if (D.pronto && n === 'prof' && arg) registrarVisita(arg);
 }
@@ -958,7 +1199,7 @@ function alternarLinha(tabela, linha, tem) {
 }
 
 // Dois toques nunca descurtem; sem conta, leva para entrar.
-const curtir = post => { const p = D.posts.find(x => x.id === post); if (!p?.curtiu) alternarLinha('curtidas', { post, usuario: U?.id }, false); return !!U; };
+const curtir = post => { const p = D.posts.get(post); if (!p?.curtiu) alternarLinha('curtidas', { post, usuario: U?.id }, false); return !!U; };
 ligarGestos({ curtir, atualizar: () => atualizar(true) });
 ligarVideos({
   curtir,
@@ -969,12 +1210,54 @@ document.addEventListener('click', e => {
   if (e.target.closest('a[href="#feed"]') && $('.puxar')) { // já está no feed: sobe até o começo
     e.preventDefault(); return window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
-  const b = e.target.closest('button'); if (!b) return;
+  const b = e.target.closest('button, a[data-acao]'); if (!b) return;
   const d = b.dataset;
-  if (d.curtir) { const p = D.posts.find(x => x.id === d.curtir); alternarLinha('curtidas', { post: d.curtir, usuario: U?.id }, p?.curtiu); }
+  if (d.curtir) { const p = D.posts.get(d.curtir); alternarLinha('curtidas', { post: d.curtir, usuario: U?.id }, p?.curtiu); }
   else if (d.salvar) alternarLinha('salvos', { post: d.salvar, usuario: U?.id }, D.salvos.has(d.salvar));
   else if (d.seguir) alternarLinha('seguindo', { seguidor: U?.id, seguido: d.seguir }, segue(d.seguir));
   else if (d.comentar) { abertos.has(d.comentar) ? abertos.delete(d.comentar) : abertos.add(d.comentar); render(); document.getElementById('com-' + d.comentar)?.focus(); }
+  else if (d.menuPost) { const p = D.posts.get(d.menuPost); if (p) menuPost(p); }
+  else if (d.menuPessoa) menuPessoa(d.menuPessoa);
+  else if (d.compartilhar) folhaCompartilhar(d.compartilhar);
+  else if (d.copiar) (navigator.clipboard?.writeText(d.copiar) ?? Promise.reject()).then(() => { fecharFolha(); avisar('Link copiado.'); }, () => abrirFolha('Copie o link', `<input readonly value="${esc(d.copiar)}" aria-label="Link">`));
+  else if (d.mandar) { fecharFolha(); navigator.share({ text: d.mandar }).catch(() => { /* fechou sem escolher */ }); }
+  else if (d.passar) { const trilho = b.parentElement.querySelector('.carrossel-trilho'); trilho.scrollBy({ left: Number(d.passar) * trilho.clientWidth, behavior: 'smooth' }); }
+  else if (d.responder) { respondendo = { post: d.post, id: d.responder, nome: d.nome }; render(); document.getElementById('com-' + d.post)?.focus(); }
+  else if (d.acao === 'nao-responder') { respondendo = null; render(); }
+  else if (d.apagarCom) { if (confirm('Apagar este comentário? As respostas a ele saem junto.')) umPorVez(() => mudou(sb.from('comentarios').delete().eq('id', d.apagarCom), 'Comentário apagado.')); }
+  else if (d.editar) { if (comConta()) folhaEditar(D.posts.get(d.editar)); }
+  else if (d.apagarPost) umPorVez(async () => {
+    const p = D.posts.get(d.apagarPost); if (!p || !confirm('Apagar este post? Curtidas e comentários saem junto e não tem volta.')) return;
+    if (!await mudou(sb.from('posts').delete().eq('id', p.id), 'Post apagado.')) return;
+    apagarFotos(p.fotos.length ? p.fotos : [p.midia]);
+    if (['post', 'reels'].includes(rotaAtual()[0])) location.hash = antesDoPost;
+  });
+  else if (d.esconder) { if (comConta()) umPorVez(async () => {
+    const { error } = await sb.from('ocultos').insert({ post: d.esconder }); fecharFolha();
+    if (error && error.code !== '23505') return avisar(traduz(error)); // 23505: já estava escondido
+    D.escondidos.add(d.esconder); render(); if (rotaAtual()[0] === 'reels') avisar('Este vídeo não aparece mais para você.');
+  }); }
+  else if (d.mostrar) umPorVez(async () => { const { error } = await sb.from('ocultos').delete().eq('post', d.mostrar); if (error) return avisar(traduz(error)); D.escondidos.delete(d.mostrar); render(); });
+  else if (d.denunciar) { if (comConta()) folhaDenunciar(d.denunciar); }
+  else if (d.motivo) umPorVez(async () => {
+    const [tipo, alvo] = d.alvo.split('/'), { error } = await sb.from('denuncias').insert({ tipo, alvo, motivo: d.motivo }); fecharFolha();
+    avisar(!error ? 'Denúncia enviada. Obrigado por avisar.' : error.code === '23505' ? 'Você já denunciou. Obrigado por avisar.' : traduz(error));
+  });
+  else if (d.bloquear) { if (comConta()) folhaBloquear(d.bloquear); }
+  else if (d.bloquearSim) umPorVez(async () => {
+    const nome = pessoa(d.bloquearSim)?.nome.split(' ')[0] || 'A pessoa'; fecharFolha();
+    const { error } = await sb.from('bloqueios').insert({ bloqueado: d.bloquearSim });
+    if (error && error.code !== '23505') return avisar(traduz(error));
+    D.listas.delete('feed'); if (rotaAtual()[0] !== 'feed') location.hash = '#feed';
+    await atualizar(); avisar(`${nome} foi bloqueado(a).`);
+  });
+  else if (d.desbloquear) umPorVez(() => mudou(sb.from('bloqueios').delete().eq('bloqueado', d.desbloquear), 'Desbloqueado. Vocês voltam a se ver.'));
+  else if (d.verFoto) abrirFolha('Foto', `<div class="folha-foto"><img src="${esc(D.midiaUrl.get(d.verFoto) || '')}" alt="Foto da conversa, em tamanho grande"></div>`);
+  else if (d.tirarFoto) { const [x] = fotosPub.splice(Number(d.tirarFoto), 1); if (x) URL.revokeObjectURL(x.url); render(); }
+  else if (d.acao === 'fechar-folha') setTimeout(fecharFolha); // depois do clique: o link do WhatsApp precisa existir até abrir
+  else if (d.acao === 'mandar-anexo') umPorVez(mandarAnexo);
+  else if (d.acao === 'mais') carregarMais();
+  else if (d.acao === 'outro-email') { senhaPedida = ''; render(); }
   else if (d.conta) { modoConta = d.conta; render(); }
   else if (d.modo) umPorVez(async () => {
     if (!U) { location.hash = '#perfil'; return; }
@@ -1045,11 +1328,20 @@ async function enviarFoto(f) {
   U = await quemEsta(); await atualizar(); avisar('Foto de perfil atualizada.');
 }
 
+const extensao = arq => ({ 'image/jpeg': 'jpg' })[arq.type] || (String(arq.name || '').split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
 document.addEventListener('change', e => {
+  if (e.target.id === 'arquivo-chat') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherAnexo(f); return; }
+  if (e.target.id === 'arquivo-pub' && e.target.multiple) { // fotos do post
+    const novas = [...e.target.files].filter(f => f.type.startsWith('image/')), cabem = novas.filter(f => f.size <= LIMITE_ARQUIVO).slice(0, MAX_FOTOS - fotosPub.length);
+    e.target.value = '';
+    fotosPub.push(...cabem.map(f => ({ f, url: URL.createObjectURL(f) }))); render();
+    if (cabem.length < novas.length) avisar(fotosPub.length >= MAX_FOTOS ? `Cabem até ${MAX_FOTOS} fotos: as outras ficaram de fora.` : 'Foto grande demais ficou de fora: até 20 MB.');
+    return;
+  }
   if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) umPorVez(() => enviarFoto(f)); return; }
   if (e.target.id !== 'arquivo-pub') return;
   const f = e.target.files?.[0]; if (!f) return;
-  if (f.size > 20 * 1024 * 1024) { e.target.value = ''; return avisar('Arquivo grande demais: até 20 MB.'); }
+  if (f.size > LIMITE_ARQUIVO) { e.target.value = ''; return avisar('Arquivo grande demais: até 20 MB.'); }
   if (previaPub) URL.revokeObjectURL(previaPub);
   arquivoPub = f; previaPub = URL.createObjectURL(f); render();
 });
@@ -1057,8 +1349,7 @@ document.addEventListener('change', e => {
 // Foto ou vídeo para a pasta pública da pessoa (fotos/<id>/); devolve o link ou null (já avisou o erro).
 async function subirMidia(arq) {
   avisar('Enviando…');
-  const ext = arq.type === 'image/jpeg' && !arq.name ? 'jpg' : (String(arq.name || '').split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
-  const path = `${U.id}/${Date.now()}.${ext}`;
+  const path = `${U.id}/${Date.now()}.${extensao(arq)}`;
   const up = await sb.storage.from('fotos').upload(path, arq, { contentType: arq.type });
   if (up.error) { avisar('Não deu para enviar o arquivo. Confira a internet.'); return null; }
   return { url: sb.storage.from('fotos').getPublicUrl(path).data.publicUrl, video: String(arq.type).startsWith('video/') };
@@ -1088,9 +1379,25 @@ document.addEventListener('submit', e => {
     } else if (f.classList.contains('form-comentario')) {
       const texto = t(v.texto); if (!texto) return;
       f.setAttribute('data-limpar', '');
-      const { error } = await sb.from('comentarios').insert({ post: f.dataset.post, autor: U.id, texto });
+      const { error } = await sb.from('comentarios').insert({ post: f.dataset.post, autor: U.id, texto, ...(respondendo?.post === f.dataset.post && { resposta_a: respondendo.id }) });
       if (error) { f.removeAttribute('data-limpar'); return avisar(traduz(error)); }
-      await atualizar();
+      respondendo = null; await atualizar();
+    } else if (f.id === 'form-editar') {
+      const texto = t(v.texto); if (!texto) return avisar('Escreva o texto do post.');
+      await mudou(sb.from('posts').update({ texto }).eq('id', f.dataset.post), 'Post editado.');
+    } else if (f.id === 'form-esqueci') {
+      const erro = await pedirSenha(t(v.email)); if (erro) return avisar(erro);
+      senhaPedida = t(v.email); render();
+    } else if (f.id === 'form-senha') {
+      if (v.senha !== v.repete) return avisar('As duas senhas estão diferentes. Digite de novo.');
+      const erro = await trocarSenha(v.senha); if (erro) return avisar(erro);
+      location.hash = '#perfil'; avisar('Senha nova salva.');
+    } else if (f.id === 'form-apagar') {
+      if (t(v.confirma).toUpperCase() !== 'APAGAR') return avisar('Para confirmar, escreva APAGAR.');
+      avisar('Apagando a conta…');
+      const erro = await apagarConta(U.id);
+      if (erro) { U = await quemEsta(); await atualizar(); return avisar(erro); }
+      limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Sua conta foi apagada.');
     } else if (f.id === 'form-orc') {
       const valor = Number(v.valor);
       if (!t(v.servico) || !ISO.test(v.data) || !HORA.test(v.hora) || !(valor > 0)) return avisar('Preencha serviço, dia, hora e valor.');
@@ -1120,7 +1427,7 @@ document.addEventListener('submit', e => {
       f.setAttribute('data-limpar', ''); agAberta = false; diaAgenda = v.data; mesAgenda = null;
       await atualizar(); avisar('Marcado na sua agenda.');
     } else if (f.id === 'form-completar' || f.id === 'form-dados') {
-      const dados = { ...v, nome: t(v.nome), oficio: t(v.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro', papel: v.papel || 'profissional' };
+      const dados = { ...(f.id === 'form-dados' && U), ...v, nome: t(v.nome), oficio: t(v.oficio ?? U.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro', papel: v.papel || U.papel, ...('bio' in v && { bio: t(v.bio) }) };
       if ('whatsapp' in v) { dados.whatsapp = whatsappDe(v.whatsapp); if (dados.whatsapp === null) return avisar('Confira o WhatsApp: DDD e número, como (34) 99999-1234.'); }
       const erro = f.id === 'form-completar' ? await completarPerfil(U.id, dados) : await salvarPerfil(U.id, dados);
       if (erro) return avisar(erro);
@@ -1146,11 +1453,13 @@ document.addEventListener('submit', e => {
         await gerarPix({ produto: 'notificacao', dados: { texto: t(v.texto), foto_url: m?.url ?? null } });
       } else {
         if (!t(v.texto)) return avisar('Escreva uma legenda para sua publicação.');
-        if (!arquivoPub) return avisar(`Escolha ${tipo === 'video' ? 'o vídeo' : 'a foto'}.`);
-        const m = await subirMidia(arquivoPub); if (!m) return;
-        const { error } = await sb.from('posts').insert({ autor: U.id, texto: t(v.texto), tipo: tipo === 'video' ? 'video' : 'foto', midia_url: m.url });
-        if (error) return avisar(traduz(error));
-        await atualizar(); location.hash = '#feed'; avisar('Publicado no feed.');
+        const video = tipo === 'video', arqs = video ? [arquivoPub].filter(Boolean) : fotosPub.map(x => x.f);
+        if (!arqs.length) return avisar(`Escolha ${video ? 'o vídeo' : 'a foto'}.`);
+        const urls = []; // uma por vez, na ordem; a foto do celular tem MB e aparece com até 1.600 px
+        for (const a of arqs) { const m = await subirMidia(video ? a : await reduzirFoto(a, 1600).catch(() => a)); if (!m) { apagarFotos(urls); return; } urls.push(m.url); }
+        const { error } = await sb.from('posts').insert({ autor: U.id, texto: t(v.texto), tipo: video ? 'video' : 'foto', midia_url: urls[0], ...(urls.length > 1 && { fotos: urls }) });
+        if (error) { apagarFotos(urls); return avisar(traduz(error)); }
+        D.listas.delete('feed'); location.hash = '#feed'; await atualizar(); avisar('Publicado no feed.');
       }
     }
   });
@@ -1170,6 +1479,9 @@ window.addEventListener('hashchange', () => { render(); atualizar(); });
 render();
 (async () => {
   U = await quemEsta(); D.sessaoLida = true;
+  if (voltaDaSenha) location.replace(U && voltaDaSenha === 'ok' ? '#nova-senha' : '#esqueci'); // veio do link do e-mail
   ouvirMensagens();
   await atualizar();
+  apagarFotos();
+  if (voltaDaSenha === 'vencido') avisar('Este link venceu ou já foi usado. Peça outro.');
 })();
