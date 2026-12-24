@@ -31,11 +31,11 @@ const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // Posts vêm aos poucos (posts_pagina, em supabase/fase5-rede-social-24-12.sql) e trazem as pessoas que aparecem neles.
 // shortcut: perfis (para a busca), avaliações e seguidores ainda vêm de uma vez; o Supabase devolve até 1.000 linhas de cada, depois disso paginar.
 const D = { pessoas: new Map(), posts: new Map(), listas: new Map(), nov: { comentarios: [], curtidas: [], posts: new Map() }, escondidos: new Set(), bloqueados: null,
-  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), pronto: false, sessaoLida: false };
+  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), meusComs: null, buscas: null, pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
-  foto: midiaSegura(r.foto_url), whatsapp: whatsappDe(r.whatsapp) || null, bio: r.bio || '', nota: 0, avaliacoes: 0 }; };
+  foto: midiaSegura(r.foto_url), capa: midiaSegura(r.capa_url), whatsapp: whatsappDe(r.whatsapp) || null, bio: r.bio || '', nota: 0, avaliacoes: 0 }; };
 const pessoa = id => D.pessoas.get(id);
 const profs = () => [...D.pessoas.values()].filter(p => p.papel === 'profissional');
 
@@ -100,13 +100,13 @@ function esquecerOutraConta() {
   if (dono === U?.id) return;
   dono = U?.id; assinado = 0; limparPainel();
   [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl, D.storyUrl].forEach(x => x.clear());
-  Object.assign(D, { msgs: [], agenda: [], avisos: [], stories: [], salvos: new Set(), bloqueados: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
+  Object.assign(D, { msgs: [], agenda: [], avisos: [], stories: [], salvos: new Set(), bloqueados: null, meusComs: null, buscas: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
 }
 async function recarregar(ordemNova) {
   esquecerOutraConta(); const quem = dono;
   if (Date.now() - assinado > 20 * 3600e3) { assinado = Date.now(); D.audioUrl.clear(); D.midiaUrl.clear(); }
   const [n, arg] = rotaAtual();
-  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, ...lis] = await Promise.all([
+  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, com, bus, ...lis] = await Promise.all([
     lerPerfis(),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
@@ -119,10 +119,12 @@ async function recarregar(ordemNova) {
     U ? sb.rpc('novidades') : { data: { comentarios: [], curtidas: [], posts: [], pessoas: [] } },
     U && n === 'config' && arg === 'bloqueados' ? sb.rpc('meus_bloqueios') : { data: null },
     U ? sb.rpc('stories_agora') : { data: [] },
+    U && ['perfil', 'comentarios'].includes(n) ? sb.rpc('meus_comentarios') : { data: null },
+    U && ['perfil', 'historico'].includes(n) ? sb.from('buscas').select('id,termo').order('criado', { ascending: false }) : { data: null },
     ...listasDaTela().map(ch => lerLista(ch, { nova: ordemNova || (D.listas.get(ch)?.velha && window.scrollY < 100) })),
   ]);
   if (quem !== U?.id) return; // a leitura era de quem saiu; a de quem entrou já está na fila
-  const erro = [pe, of, av, se, sa, me, ag, nov, blo, ...lis].find(r => r.error);
+  const erro = [pe, of, av, se, sa, me, ag, nov, blo, com, bus, ...lis].find(r => r.error);
   if (erro) { avisar(traduz(erro.error)); return; }
   // Vídeo aberto por link ou pelo perfil, que não veio na página: entra na frente.
   if (n === 'reels' && UUID.test(arg || '') && !D.listas.get('videos')?.ids.includes(arg)) {
@@ -130,9 +132,11 @@ async function recarregar(ordemNova) {
     if (D.posts.get(arg)?.tipo === 'video') D.listas.get('videos').ids.unshift(arg);
   }
   D.avaliacoes = av.data; D.pessoas = new Map();
-  guardarPessoas([...lis.flatMap(r => r.data.pessoas), ...nov.data.pessoas, ...pe.data]);
+  guardarPessoas([...lis.flatMap(r => r.data.pessoas), ...nov.data.pessoas, ...(com.data?.pessoas || []), ...pe.data]);
   D.nov = { comentarios: nov.data.comentarios, curtidas: nov.data.curtidas, posts: new Map(nov.data.posts.map(p => [p.id, p])) };
   D.bloqueados = blo.data;
+  if (com.data) D.meusComs = { total: com.data.total, lista: com.data.comentarios.filter(c => pessoa(c.dono)) };
+  if (bus.data) D.buscas = bus.data;
   D.ofertas = of.data.filter(o => pessoa(o.profissional));
   D.avisos = avs.error ? [] : avs.data.filter(a => pessoa(a.autor)); // sem a fase 3 no banco, a tela segue sem avisos
   D.anuncios = anu.error ? [] : anu.data; // idem, sem a fase 4
@@ -198,16 +202,19 @@ const midiaHtml = (p, w, cls = '', extra = '') => p.tipo === 'video'
 // ---------- barra de baixo com 5 botões; chat e sino ficam no alto do feed, com o contador do Figma da parceira ----------
 const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['publicar', 'Publicar', 'plus'],
   ['agenda', 'Agenda', 'calendar-days'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', post: 'feed', story: 'feed', esqueci: 'perfil', 'nova-senha': 'perfil', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', post: 'feed', story: 'feed', esqueci: 'perfil', 'nova-senha': 'perfil', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', comentarios: 'perfil', historico: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
 const VISTO = 'servicosja-notif-visto';
+// Serviço de hoje vira lembrete no sino, para o cliente e para o profissional. Sai da própria agenda: desmarcou, some; mudou a data, vale a nova.
+const lembretes = () => D.agenda.filter(a => a.data === hojeISO()).map(a => { const cedo = new Date(`${a.data}T00:00`).toISOString();
+  return { tipo: 'lembrete', servico: a, autor: a.cliente === U.id ? a.profissional : a.cliente, criado: a.criado > cedo ? a.criado : cedo }; });
 // Comentário e resposta dizem quem foi; curtida só diz o post (quem curtiu é do painel Pro).
 const notifs = () => U ? D.nov.comentarios.map(c => ({ ...c, tipo: 'comentario' }))
   .concat(D.nov.curtidas.map(c => ({ ...c, tipo: 'curtida' })))
   .concat(D.seguindo.filter(s => s.seguido === U.id).map(s => ({ tipo: 'seguiu', autor: s.seguidor })))
-  .concat(D.avisos.map(a => ({ tipo: 'aviso', autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))) : [];
+  .concat(D.avisos.map(a => ({ tipo: 'aviso', autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))).concat(lembretes()) : [];
 const notifNovas = () => notifs().filter(n => n.criado && n.criado > (localStorage.getItem(VISTO) || '') && n.autor !== U.id).length; // o próprio aviso não conta como novo
 function menu(rota) {
   const atual = ABA_DA_ROTA[rota] || rota;
@@ -230,10 +237,12 @@ const botaoSeguir = id => `<button class="seguir ${segue(id) ? 'seguindo' : ''}"
 
 let respondendo = null; // { post, id, nome }: a resposta fica embaixo do comentário
 function comentariosPainel(p) {
-  const nomeDe = c => pessoa(c.autor)?.nome || 'Alguém';
-  const linha = c => `<li id="c-${esc(c.id)}"><a class="com-autor" href="${c.autor === U?.id ? '#perfil' : `#prof/${esc(c.autor)}`}">${esc(nomeDe(c))}</a> ${esc(c.texto)}
-    <div class="com-acoes"><span>${esc(quando(c.criado))}</span>${U ? `<button type="button" data-responder="${esc(c.resposta_a || c.id)}" data-post="${esc(p.id)}" data-nome="${esc(nomeDe(c))}">Responder</button>` : ''}
-    ${U && (c.autor === U.id || p.prof === U.id) ? `<button type="button" data-apagar-com="${esc(c.id)}">Apagar</button>` : ''}</div></li>`;
+  const quemDe = c => pessoa(c.autor) || { id: c.autor, nome: 'Alguém' }, nomeDe = c => quemDe(c).nome, alvo = rotaAtual()[2].get('c');
+  const linha = c => { const perfil = c.autor === U?.id ? '#perfil' : `#prof/${esc(c.autor)}`;
+    return `<li id="c-${esc(c.id)}" class="com ${c.id === alvo ? 'com-alvo' : ''}"><a class="com-foto" href="${perfil}" tabindex="-1" aria-hidden="true">${retrato(quemDe(c), 36)}</a>
+    <div class="com-corpo"><a class="com-autor" href="${perfil}">${esc(nomeDe(c))}</a> ${esc(c.texto)}<div class="com-acoes"><span>${esc(quando(c.criado))}</span>${U ? `<button type="button" data-responder="${esc(c.resposta_a || c.id)}" data-post="${esc(p.id)}" data-nome="${esc(nomeDe(c))}">Responder</button>` : ''}
+    ${U && (c.autor === U.id || p.prof === U.id) ? `<button type="button" data-apagar-com="${esc(c.id)}">Apagar</button>` : ''}</div></div>
+    <button type="button" class="com-curtir ${c.curtiu ? 'ativo' : ''}" data-curtir-com="${esc(c.id)}" aria-pressed="${!!c.curtiu}" aria-label="Curtir o comentário de ${esc(nomeDe(c))}, ${c.curtidas || 0} curtida${c.curtidas === 1 ? '' : 's'}">${ic(c.curtiu ? 'heart-cheio' : 'heart')}<span>${c.curtidas || ''}</span></button></li>`; };
   const ramo = c => { const rs = p.coms.filter(r => r.resposta_a === c.id); return linha(c) + (rs.length ? `<li class="respostas"><ul aria-label="Respostas a ${esc(nomeDe(c))}">${rs.map(linha).join('')}</ul></li>` : ''); };
   const raizes = p.coms.filter(c => !c.resposta_a || !p.coms.some(r => r.id === c.resposta_a)), r = respondendo?.post === p.id ? respondendo : null;
   return `<div class="comentarios">${p.coms.length ? `<ul>${raizes.map(ramo).join('')}</ul>` : '<p class="vazio">Seja a primeira pessoa a comentar.</p>'}
@@ -416,6 +425,15 @@ function telaLista(qual) {
   return cabeca(titulo, { voltar: '#perfil', sub }) + (!D.listas.has(qual) ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') + botaoMais(qual) : vazio(icone, nada, '<a class="btn" href="#feed">Ver o feed</a>'));
 }
 
+// ---------- comentários que a pessoa deixou: tocar abre o post naquele comentário ----------
+function telaMeusComentarios() {
+  if (!U) return D.sessaoLida ? precisaEntrar('Comentários', 'Entre na sua conta para ver os seus comentários.') : carregando('Comentários', '#perfil');
+  const lista = D.meusComs?.lista;
+  return cabeca('Comentários', { voltar: '#perfil', sub: 'O que você comentou nos posts' }) + (!lista ? '<p class="vazio">Carregando…</p>' : !lista.length ? vazio('message-circle', 'Você ainda não comentou nenhum post.', '<a class="btn" href="#feed">Ver o feed</a>')
+    : `<ul class="lista-notif">${lista.map(c => { const dono = pessoa(c.dono), mini = c.tipo === 'foto' && midiaSegura(c.midia_url);
+      return `<li class="notif"><a class="notif-txt meu-com" href="#post/${esc(c.post)}?c=${esc(c.id)}">${retrato(dono, 44)}<span><strong>${esc(c.texto)}</strong><small>${c.resposta ? 'Resposta no' : 'No'} ${c.dono === U.id ? 'seu post' : `post de ${esc(dono.nome)}`} · há ${esc(quando(c.criado))}</small></span>${mini ? `<img class="notif-mini" src="${esc(mini)}" alt="" loading="lazy">` : ''}</a></li>`; }).join('')}</ul>`);
+}
+
 // ---------- um post só: link compartilhado, foto do portfólio e notificação ----------
 let antesDoPost = '#feed'; // Voltar leva para a tela de onde o post abriu
 function telaPost(id) {
@@ -498,6 +516,22 @@ function telaServicos(arg) {
         <a class="cat-todos" href="#servicos/${c.id}">Ver profissionais ${ic('chevron-right')}</a></div></details></li>`; }).join('')}</ul>`;
 }
 
+// Últimas pesquisas (só com conta). Conta como pesquisa: Enter, limpar o campo ou sair da tela, o que inclui tocar num resultado.
+let buscaLonga = ''; // o que estava escrito antes de a pessoa apagar
+function guardarBusca(termo = '') {
+  const t = termo.trim(); buscaLonga = t; // apagar letra por letra depois do Enter não guarda os pedaços
+  if (t.length < 2 || !U || U.semPerfil) return;
+  const dono = U.id;
+  fila = fila.then(() => U?.id === dono && sb.rpc('guardar_busca', { p_termo: t })).then(({ error }) => { if (error) console.warn(error.message); }, e => console.warn(e.message)); // na fila: a próxima leitura já vem com ela
+}
+function telaHistorico() {
+  if (!U) return D.sessaoLida ? precisaEntrar('Histórico', 'Entre na sua conta para ver as suas pesquisas.') : carregando('Histórico', '#perfil');
+  const lista = D.buscas;
+  return cabeca('Histórico', { voltar: '#perfil', sub: 'Só você vê', direita: lista?.length ? '<button type="button" class="cabeca-pill" data-acao="limpar-buscas" aria-label="Limpar tudo">Limpar</button>' : '' })
+    + (!lista ? '<p class="vazio">Carregando…</p>' : !lista.length ? vazio('history', 'Você ainda não pesquisou nada. O que você procurar em Serviços aparece aqui.', '<a class="btn" href="#servicos?buscar=1">Procurar serviço</a>')
+      : `<ul class="lista-links lista-buscas">${lista.map(b => `<li><a href="#servicos?busca=${esc(encodeURIComponent(b.termo))}">${ic('history')}<span>${esc(b.termo)}</span></a><button type="button" class="busca-tirar" data-tirar-busca="${esc(b.id)}" aria-label="Tirar ${esc(b.termo)} do histórico">${ic('x')}</button></li>`).join('')}</ul>`);
+}
+
 function buscar(txt) {
   const t = txt.trim().toLowerCase(), out = $('#resultados'); if (!out) return;
   $('.lista-cats')?.toggleAttribute('hidden', t.length >= 2);
@@ -513,13 +547,15 @@ function buscar(txt) {
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------
 function perfilTopo(p, { capa, botao, numeros, local, nota, meu }) {
   return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<div class="perfil-topo"><button class="perfil-voltar" data-acao="voltar">Voltar</button><button type="button" class="perfil-voltar perfil-ic" data-compartilhar="prof/${esc(p.id)}" aria-haspopup="dialog" aria-label="Compartilhar perfil">${ic('share-2')}</button>
-    ${meu ? `<a class="perfil-voltar" href="#config">${ic('settings')}Configurações</a>` : `<button type="button" class="perfil-voltar perfil-ic" data-menu-pessoa="${esc(p.id)}" aria-haspopup="dialog" aria-label="Mais opções do perfil">${ic('ellipsis-vertical')}</button>`}</div></div>
+    ${meu ? `<a class="perfil-voltar" href="#config">${ic('settings')}Configurações</a>` : `<button type="button" class="perfil-voltar perfil-ic" data-menu-pessoa="${esc(p.id)}" aria-haspopup="dialog" aria-label="Mais opções do perfil">${ic('ellipsis-vertical')}</button>`}</div>${meu ? `<label class="perfil-foto-bt perfil-capa-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-capa" accept="image/*" aria-label="Trocar a capa"></label>` : ''}</div>
     <div class="perfil-corpo">${meu ? '' : botaoSeguir(p.id)}<span class="perfil-foto">${retrato(p, 112)}${meu ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
       <h1>${esc(p.nome)} ${selo(p)}</h1>${p.oficio ? `<p class="perfil-oficio">${esc(p.oficio)}</p>` : ''}
       ${nota || ''}<p class="perfil-local">${local}</p>${botao}
       ${numeros ? `<dl class="numeros">${numeros.map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>` : ''}</div></section>`;
 }
 const galeria = posts => posts.some(x => x.midia) ? `<div class="galeria">${posts.filter(x => x.midia).map(x => `<a class="gal-item" href="#${x.tipo === 'video' ? 'reels' : 'post'}/${esc(x.id)}" aria-label="Abrir ${x.tipo === 'video' ? 'o vídeo' : 'a publicação'}: ${esc(x.texto.slice(0, 60))}">${midiaHtml(x, 360)}${x.tipo === 'video' || x.fotos.length ? `<span class="gal-play">${ic(x.fotos.length ? 'images' : 'play')}</span>` : ''}<span class="gal-conta">${ic('heart')}${x.curtidas}</span></a>`).join('')}</div>` : '';
+// A capa que a pessoa escolheu; sem ela, a primeira foto do portfólio.
+const capaDe = (p, chave) => p.capa ? { midia: p.capa } : postsDe(chave).find(x => x.midia);
 // Quem ainda não escreveu a bio continua com a frase pronta; o preço aparece nos dois casos.
 function bioDe(p) {
   const preco = p.aPartir ? `A partir de ${reais(p.aPartir)}${p.garantia ? `, com ${p.garantia >= 365 ? '1 ano' : p.garantia + ' dias'} de garantia` : ''}.` : '';
@@ -534,7 +570,7 @@ function telaProf(id) {
   const km = distanciaKm(BAIRROS, meuBairro(), p.bairro);
   const podeAvaliar = U && D.agenda.some(a => a.cliente === U.id && a.profissional === id) && !avs.some(a => a.autor === U.id);
   return perfilTopo(p, {
-    capa: postsDe(chave).find(x => x.midia),
+    capa: capaDe(p, chave),
     nota: `<p class="perfil-nota">${estrela(p)} <span>(${p.avaliacoes} avaliações)</span></p>`,
     local: `<span>${ic('map-pin')}Bairro ${esc(p.bairro)} · ${km ? virgula(km) + ' km' : 'perto de você'}</span>`,
     botao: `<div class="perfil-botoes"><a class="btn btn-grande" href="#chat/${id}">${ic('message-circle')}Enviar mensagem</a>
@@ -858,6 +894,10 @@ function telaNotificacoes() {
   if (D.pronto) localStorage.setItem(VISTO, new Date().toISOString());
   const linha = n => {
     const quem = pessoa(n.autor), nova = n.criado && n.criado > visto && n.autor !== U.id, post = D.nov.posts.get(n.post);
+    if (n.tipo === 'lembrete') { const s = n.servico, com = s.cliente_nome || quem?.nome;
+      return `<li class="notif ${nova ? 'notif-nova' : ''}"><span class="notif-av notif-curtida notif-lembrete" aria-hidden="true">${ic('calendar-check')}</span>
+        <a class="notif-txt" data-acao="ver-hoje" href="#agenda"><p><strong>Hoje às ${esc(s.hora.slice(0, 5))}</strong> ${esc(s.servico)}${com ? `, com ${esc(com)}` : ''}</p><small>Lembrete do seu agendamento</small></a>
+        <div class="notif-lado">${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`; }
     if (!quem && n.tipo !== 'curtida') return '';
     const [icone, cor, txt] = { comentario: ['message-circle', 'b-verde', `${n.resposta ? 'respondeu você' : 'comentou'}: “${esc(n.texto)}”`], curtida: ['heart-cheio', 'b-vermelho', 'Seu post recebeu curtida nova'],
       seguiu: ['user-plus', 'b-azul', 'começou a seguir você'], aviso: ['megaphone', 'b-laranja', esc(n.texto)] }[n.tipo];
@@ -873,7 +913,7 @@ function telaNotificacoes() {
   return cabeca('Notificações')
     + (['desligado', 'iphone'].includes(estadoAviso) ? `<a class="chat-aviso" href="#config/avisos">${ic('bell')}Receba o aviso mesmo com o app fechado</a>` : '')
     + (chats ? `<p class="chat-aviso"><a href="#chat">${ic('message-circle')}Você tem mensagem nova de ${chats} pessoa${chats > 1 ? 's' : ''} no Chat</a></p>` : '')
-    + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, curtidas, seguidores e avisos dos profissionais aparecem nesta tela.'));
+    + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, curtidas, seguidores, lembretes de serviço e avisos dos profissionais aparecem nesta tela.'));
 }
 
 // ---------- meu perfil e plano ----------
@@ -906,13 +946,13 @@ function telaPerfil() {
   }
   const me = eu(), chave = `pessoa:${U.id}`, total = ch => D.listas.get(ch)?.total ?? 0;
   return perfilTopo(me, {
-    meu: true,
+    meu: true, capa: capaDe(me, chave),
     local: `<span>${ic('map-pin')}${esc(U.bairro)} · Uberlândia</span>`,
     botao: modo() === 'profissional' ? `<a class="btn btn-grande" href="#publicar">${ic('plus')}Publicar trabalho</a>` : `<a class="btn btn-grande" href="#servicos">${ic('search')}Procurar serviço</a>`,
     numeros: modo() === 'profissional' ? [['Publicações', total(chave)], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id).length]] : null,
   }) + (me.bio ? bioDe(me) : '<p class="perfil-bio"><a href="#config/dados">Escreva a sua bio</a></p>') + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>
     <section class="bloco"><h2 class="bloco-titulo">Acesso Rápido</h2><div class="acesso">
-      ${[['heart', 'Favoritos', total('favoritos'), '#favoritos'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', total('salvos'), '#salvos']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
+      ${[['heart', 'Favoritos', total('favoritos'), '#favoritos'], ['history', 'Histórico', D.buscas?.length, '#historico'], ['bookmark', 'Salvos', total('salvos'), '#salvos'], ['message-circle', 'Comentários', D.meusComs?.total, '#comentarios']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
     ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${portfolio(chave, 'Você ainda não publicou. <a href="#publicar">Publicar agora</a>')}</section>` : ''}`;
 }
 const alternar = () => `<button role="radio" aria-checked="${modo() === 'cliente'}" data-modo="cliente">Quero contratar</button>
@@ -936,12 +976,18 @@ function telaNovaSenha() {
 // ---------- aviso no celular (item 55) ----------
 let estadoAviso = null; // o que estadoDoAviso() respondeu; null = ainda não sabe, ou o aviso está desligado em js/config.js
 function lerEstadoAviso() { if (AVISO_NO_CELULAR) estadoDoAviso().then(e => { if (e !== estadoAviso) { estadoAviso = e; render(); } }); }
+// Acabou de marcar um serviço: é a hora de perguntar. O navegador só pede a permissão se a pessoa tocar em ligar.
+function pedirLembrete() {
+  if (AVISO_NO_CELULAR) estadoDoAviso().then(e => { estadoAviso = e;
+    if (e === 'desligado' || e === 'iphone') abrirFolha('Quer que o celular lembre você?', `<p class="folha-txt">No dia do serviço ele toca e mostra a hora, mesmo com o app fechado. Também avisa quando chegar mensagem.</p>
+      ${e === 'iphone' ? '<a class="btn btn-grande" href="#config/avisos">Ver como ligar no iPhone</a>' : `<button type="button" class="btn btn-grande" data-acao="ligar-aviso">${ic('bell')}Ligar avisos</button>`}<button type="button" class="btn btn-claro btn-grande" data-acao="fechar-folha">Agora não</button>`); });
+}
 function telaAvisos() {
   lerEstadoAviso();
   const caixa = (icone, titulo, txt, acao = '') => `<div class="conteudo"><div class="cartao tela-avisos">${ic(icone, 'ic-grande')}<h2>${titulo}</h2><p>${txt}</p>${acao}</div></div>`;
   return ({
-    desligado: () => caixa('bell', 'Saiba na hora', 'Quando chegar mensagem ou um cliente marcar um serviço, o celular toca, mesmo com o app fechado.', `<button type="button" class="btn btn-grande" data-acao="ligar-aviso">${ic('bell')}Ligar avisos</button><p class="nota-pag">O celular vai perguntar se você permite.</p>`),
-    ligado: () => caixa('circle-check', 'Avisos ligados neste celular', 'Ele toca quando chegar mensagem ou um cliente marcar um serviço.', '<button type="button" class="btn btn-claro btn-grande" data-acao="desligar-aviso">Desligar avisos</button>'),
+    desligado: () => caixa('bell', 'Saiba na hora', 'O celular toca quando chegar mensagem, quando um cliente marcar um serviço e no dia do serviço, mesmo com o app fechado.', `<button type="button" class="btn btn-grande" data-acao="ligar-aviso">${ic('bell')}Ligar avisos</button><p class="nota-pag">O celular vai perguntar se você permite.</p>`),
+    ligado: () => caixa('circle-check', 'Avisos ligados neste celular', 'Ele toca quando chegar mensagem, quando um cliente marcar um serviço e no dia do serviço.', '<button type="button" class="btn btn-claro btn-grande" data-acao="desligar-aviso">Desligar avisos</button>'),
     negado: () => caixa('bell', 'O celular está bloqueando os avisos', 'Para mudar, abra as configurações do navegador, procure Notificações e permita o ServiçosJá. Depois volte aqui.'),
     iphone: () => caixa('bell', 'No iPhone, primeiro ponha o app na tela inicial', 'O iPhone só toca para aplicativo que está na tela inicial.', `<ol class="passos"><li>No Safari, toque em ${ic('share')} <strong>Compartilhar</strong>.</li><li>Desça e toque em <strong>Adicionar à Tela de Início</strong>, depois em <strong>Adicionar</strong>.</li><li>Abra o ServiçosJá pelo ícone novo e entre na sua conta.</li><li>Volte nesta tela e toque em <strong>Ligar avisos</strong>.</li></ol><p class="nota-pag">Precisa do iOS 16.4 ou mais novo.</p>`),
     sem: () => caixa('bell', 'Este navegador não recebe avisos', 'Abra o ServiçosJá no Chrome do celular e volte nesta tela.'),
@@ -962,7 +1008,7 @@ function telaConfig(arg) {
   if (arg === 'bloqueados') return cabeca(titulo, { voltar: '#config' }) + (!D.bloqueados ? '<p class="vazio">Carregando…</p>' : !D.bloqueados.length ? vazio('ban', 'Você não bloqueou ninguém. Para bloquear, toque nos três pontinhos do post, do perfil ou da conversa.')
     : `<ul class="lista-bloq">${D.bloqueados.map(b => `<li>${retrato({ id: b.id, nome: b.nome, foto: midiaSegura(b.foto_url) }, 48)}<strong>${esc(b.nome)}</strong><button type="button" class="btn btn-claro btn-mini" data-desbloquear="${esc(b.id)}">Desbloquear</button></li>`).join('')}</ul>`);
   if (arg === 'apagar') return cabeca(titulo, { voltar: U.semPerfil ? '#perfil' : '#config' }) + `<form id="form-apagar" class="form conteudo"><div class="cartao"><p><strong>Isto não tem volta.</strong></p>
-      <p>Saem do ar o seu perfil, os posts, os stories, os comentários, as curtidas, a agenda e as avaliações. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
+      <p>Saem do ar o seu perfil, os posts, os stories, os comentários, as curtidas, a agenda, as avaliações e o histórico de pesquisas. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
       <p>Ficam guardados, sem o seu nome, o registro dos pagamentos, porque a lei pede, e as denúncias que você fez.</p>
       <label>Para confirmar, escreva APAGAR<input name="confirma" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label></div>
       <button class="btn btn-grande btn-perigo-cheio" type="submit">${ic('trash-2')}Apagar minha conta</button><a class="btn btn-claro btn-grande" href="${U.semPerfil ? '#perfil' : '#config'}">Não apagar</a><p class="nota-pag">Conta: ${esc(U.email)}</p></form>`;
@@ -1244,7 +1290,7 @@ async function mudou(pedido, feito) { // grava, relê e avisa
 const TELAS = {
   feed: () => telaFeed(), reels: () => telaReels(), ofertas: () => telaOfertas(), servicos: arg => telaServicos(arg), prof: arg => telaProf(arg), post: arg => telaPost(arg), story: arg => telaStory(arg),
   chat: arg => arg ? telaChat(arg) : telaChatLista(), pagar: arg => telaPagar(arg), agenda: () => telaAgenda(), publicar: arg => telaPublicar(arg), notificacoes: () => telaNotificacoes(),
-  perfil: () => telaPerfil(), salvos: () => telaLista('salvos'), favoritos: () => telaLista('favoritos'), config: arg => telaConfig(arg), ...(SENHA_POR_EMAIL && { esqueci: () => telaEsqueci() }), 'nova-senha': () => telaNovaSenha(),
+  perfil: () => telaPerfil(), salvos: () => telaLista('salvos'), favoritos: () => telaLista('favoritos'), comentarios: () => telaMeusComentarios(), historico: () => telaHistorico(), config: arg => telaConfig(arg), ...(SENHA_POR_EMAIL && { esqueci: () => telaEsqueci() }), 'nova-senha': () => telaNovaSenha(),
   pix: () => telaPix(), planos: () => telaPlanos(), anunciar: () => telaAnunciar(), painel: () => telaPainel(), termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
 };
 // Os vídeos começam na ordem em que estavam no feed; os próximos vêm do banco. Aberto por link, a lista nasce vazia e o banco preenche.
@@ -1269,7 +1315,8 @@ function ajustar(velho, novo) {
   });
   while (velho.childNodes.length > filhos.length) velho.lastChild.remove();
 }
-const alturas = new Map(); // perfil -> onde a pessoa estava quando abriu um post do portfólio
+let irParaCom = null; // comentário que a tela do post ainda precisa mostrar
+const alturas = new Map(); // perfil ou lista -> onde a pessoa estava quando abriu um post do portfólio
 function render() {
   esquecerOutraConta();
   const [n, arg, q] = rotaAtual();
@@ -1286,8 +1333,9 @@ function render() {
   const mesma = render.ultima === location.hash;
   const parcial = mesma && !!tela.querySelector('video, [data-fixo]'), tinhaReel = !!$('.reel');
   const rolagem = window.scrollY, rolReels = $('#reels')?.scrollTop;
+  const busca = $('#busca')?.value; if (!mesma) { guardarBusca(busca); buscaLonga = ''; }
   if (!mesma) {
-    alturas.clear(); if (/^#(perfil|prof\/)/.test(render.ultima)) alturas.set(render.ultima, rolagem);
+    alturas.clear(); irParaCom = n === 'post' && q.get('c'); if (/^#(perfil|comentarios|prof\/)/.test(render.ultima)) alturas.set(render.ultima, rolagem);
     fecharFolha(); respondendo = null; player.menu = false;
     if (n === 'feed' && D.listas.has('feed')) D.listas.get('feed').velha = true; // voltou ao feed: mostra o que já tinha e pede de novo
     if (n === 'reels') abrirVideos(arg);
@@ -1303,13 +1351,18 @@ function render() {
   const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chave(c), caixa(c) ? c.checked : c.value])) : null;
   if (parcial) { const nova = tela.cloneNode(false); nova.innerHTML = TELAS[n](arg); ajustar(tela, nova); } else tela.innerHTML = TELAS[n](arg);
   if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c[caixa(c) ? 'checked' : 'value'] = campos.get(chave(c)); });
-  if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); if (digitando[0] === 'busca') buscar(digitando[1]); } }
+  if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); } }
+  const campoBusca = $('#busca'); if (campoBusca) { campoBusca.value = (mesma ? busca : q.get('busca')) || ''; buscar(campoBusca.value); }
   const leg = $('#legenda'); if (leg) $('#conta-legenda').textContent = `${leg.value.length}/1000 caracteres`;
   menu(n);
   if (n === 'chat' && arg) { const m = $('#mensagens'); if (m) m.scrollTop = m.scrollHeight; }
   if (n === 'reels') { const r = $('#reels'); if (!mesma || !tinhaReel) document.getElementById('reel-' + arg)?.scrollIntoView({ block: 'start' }); else if (!parcial) r.scrollTop = rolReels; }
   if (parcial) { /* nada saiu do lugar */ } else if (mesma) window.scrollTo(0, rolagem); else { window.scrollTo(0, altura); tela.focus({ preventScroll: true }); }
   if (!mesma && n === 'servicos' && !arg && q.get('buscar')) $('#busca')?.focus();
+  if (irParaCom && document.getElementById('c-' + irParaCom)) { // de novo quando a foto do post abre: ela empurra os comentários
+    const mostrar = () => document.getElementById('c-' + q.get('c'))?.scrollIntoView({ block: 'center' }), foto = tela.querySelector('.post-midia img'); irParaCom = null; mostrar();
+    if (foto && !foto.complete) foto.addEventListener('load', mostrar, { once: true });
+  }
   render.ultima = location.hash;
   pintarAudio();
   cuidarVideos();
@@ -1349,6 +1402,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button, a[data-acao]'); if (!b) return;
   const d = b.dataset;
   if (d.curtir) { const p = D.posts.get(d.curtir); alternarLinha('curtidas', { post: d.curtir, usuario: U?.id }, p?.curtiu); }
+  else if (d.curtirCom) alternarLinha('curtidas_comentario', { comentario: d.curtirCom, usuario: U?.id }, b.getAttribute('aria-pressed') === 'true');
   else if (d.salvar) alternarLinha('salvos', { post: d.salvar, usuario: U?.id }, D.salvos.has(d.salvar));
   else if (d.seguir) alternarLinha('seguindo', { seguidor: U?.id, seguido: d.seguir }, segue(d.seguir));
   else if (d.comentar) { abertos.has(d.comentar) ? abertos.delete(d.comentar) : abertos.add(d.comentar); render(); document.getElementById('com-' + d.comentar)?.focus(); }
@@ -1363,8 +1417,11 @@ document.addEventListener('click', e => {
     if (!await mudou(sb.from('stories').delete().eq('id', s.id), 'Story apagado.')) return;
     D.stories = D.stories.filter(x => x.id !== s.id); sb.storage.from('stories').remove([s.midia_path]).then(); // sem internet, limparStories tira depois
   });
-  else if (d.acao === 'ligar-aviso') umPorVez(async () => { await ligarAviso(); lerEstadoAviso(); });
+  else if (d.acao === 'ligar-aviso') umPorVez(async () => { await ligarAviso(); fecharFolha(); lerEstadoAviso(); });
   else if (d.acao === 'desligar-aviso') umPorVez(async () => { await desligarAviso(); lerEstadoAviso(); avisar('Avisos desligados neste celular.'); });
+  else if (d.acao === 'ver-hoje') { diaAgenda = hojeISO(); mesAgenda = null; }
+  else if (d.tirarBusca) umPorVez(() => mudou(sb.from('buscas').delete().eq('id', d.tirarBusca)));
+  else if (d.acao === 'limpar-buscas') { if (confirm('Limpar todo o histórico de pesquisas?')) umPorVez(() => mudou(sb.from('buscas').delete().eq('usuario', U.id), 'Histórico limpo.')); }
   else if (d.compartilhar) folhaCompartilhar(d.compartilhar);
   else if (d.copiar) (navigator.clipboard?.writeText(d.copiar) ?? Promise.reject()).then(() => { fecharFolha(); avisar('Link copiado.'); }, () => abrirFolha('Copie o link', `<input readonly value="${esc(d.copiar)}" aria-label="Link">`));
   else if (d.mandar) { fecharFolha(); navigator.share({ text: d.mandar }).catch(() => { /* fechou sem escolher */ }); }
@@ -1448,11 +1505,12 @@ document.addEventListener('click', e => {
 
 document.addEventListener('input', e => {
   e.target.form?.removeAttribute('data-limpar');
-  if (e.target.id === 'busca') buscar(e.target.value);
+  if (e.target.id === 'busca') { const t = e.target.value.trim(); if (!t) { guardarBusca(buscaLonga); buscaLonga = ''; } else if (!buscaLonga.startsWith(t)) buscaLonga = t; buscar(e.target.value); }
   if (e.target.id === 'busca-chat') { filtroChat = e.target.value; render(); }
   if (e.target.id === 'legenda') { const c = $('#conta-legenda'); if (c) c.textContent = `${e.target.value.length}/1000 caracteres`; }
   if (e.target.name === 'papel') { papelCadastro = e.target.value; render(); }
 });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'busca') { guardarBusca(e.target.value); e.target.blur(); } }); // fecha o teclado e mostra os resultados
 // Foto de perfil: reduzida no aparelho a 512 px (a foto do celular tem MB e aparece em 44 a 112 px).
 function reduzirFoto(f, lado = 512) {
   return createImageBitmap(f).then(img => {
@@ -1462,17 +1520,19 @@ function reduzirFoto(f, lado = 512) {
     return new Promise((ok, erro) => c.toBlob(b => b ? ok(b) : erro(new Error('foto')), 'image/jpeg', 0.85));
   });
 }
-async function enviarFoto(f) {
+// qual: 'foto' (até 512 px) ou 'capa' (até 1.600). A anterior sai da pasta depois que a nova já vale.
+async function enviarFoto(f, qual = 'foto') {
   if (!f.type.startsWith('image/')) return avisar('Escolha uma foto.');
   avisar('Enviando foto…');
-  const blob = await reduzirFoto(f).catch(() => f); // navegador que não reduz manda a original
+  const capa = qual === 'capa', coluna = capa ? 'capa_url' : 'foto_url', antiga = midiaSegura(U[coluna]);
+  const blob = await reduzirFoto(f, capa ? 1600 : 512).catch(() => f); // navegador que não reduz manda a original
   if (blob.size > 5 * 1024 * 1024) return avisar('Foto grande demais: até 5 MB.');
-  const path = `${U.id}/perfil-${Date.now()}.${blob.type === 'image/jpeg' ? 'jpg' : (f.name.split('.').pop() || 'img').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5)}`;
+  const path = `${U.id}/${capa ? 'capa' : 'perfil'}-${Date.now()}.${blob.type === 'image/jpeg' ? 'jpg' : (f.name.split('.').pop() || 'img').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5)}`;
   const up = await sb.storage.from('fotos').upload(path, blob, { contentType: blob.type });
   if (up.error) return avisar('Não deu para enviar a foto. Confira a internet.');
-  const { error } = await sb.from('perfis').update({ foto_url: sb.storage.from('fotos').getPublicUrl(path).data.publicUrl }).eq('id', U.id);
-  if (error) return avisar(traduz(error));
-  U = await quemEsta(); await atualizar(); avisar('Foto de perfil atualizada.');
+  const { error } = await sb.from('perfis').update({ [coluna]: sb.storage.from('fotos').getPublicUrl(path).data.publicUrl }).eq('id', U.id);
+  if (error) { apagarFotos([sb.storage.from('fotos').getPublicUrl(path).data.publicUrl]); return avisar(traduz(error)); }
+  apagarFotos([antiga]); U = await quemEsta(); await atualizar(); avisar(capa ? 'Capa atualizada.' : 'Foto de perfil atualizada.');
 }
 
 const extensao = arq => ({ 'image/jpeg': 'jpg' })[arq.type] || (String(arq.name || '').split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
@@ -1486,6 +1546,7 @@ document.addEventListener('change', e => {
     if (cabem.length < novas.length) avisar(fotosPub.length >= MAX_FOTOS ? `Cabem até ${MAX_FOTOS} fotos: as outras ficaram de fora.` : 'Foto grande demais ficou de fora: até 20 MB.');
     return;
   }
+  if (e.target.id === 'arquivo-capa') { const f = e.target.files?.[0]; e.target.value = ''; if (f) umPorVez(() => enviarFoto(f, 'capa')); return; }
   if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) umPorVez(() => enviarFoto(f)); return; }
   if (e.target.id !== 'arquivo-pub') return;
   const f = e.target.files?.[0]; if (!f) return;
@@ -1565,7 +1626,7 @@ document.addEventListener('submit', e => {
       // quem recebeu o orçamento pode marcar a própria mensagem (política "quem recebe marca lida")
       await sb.from('mensagens').update({ orcamento: { ...o, pago: true }, lida: true }).eq('id', m.id);
       await sb.from('mensagens').insert({ de: U.id, para: m.de, tipo: 'texto', texto: `Aceitei e paguei ${reais(Number(o.valor))} (simulado). Está na agenda de nós dois.` });
-      await atualizar(); diaAgenda = o.data; mesAgenda = null; location.hash = '#agenda'; avisar('Pago (simulado). Está na sua agenda.');
+      await atualizar(); diaAgenda = o.data; mesAgenda = null; addEventListener('hashchange', pedirLembrete, { once: true }); location.hash = '#agenda'; avisar('Pago (simulado). Está na sua agenda.');
     } else if (f.id === 'form-conta') {
       const dados = { ...v, email: t(v.email), nome: t(v.nome), oficio: t(v.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro' };
       const r = modoConta === 'criar' ? await criarConta(dados) : await entrar(dados);
@@ -1578,7 +1639,7 @@ document.addEventListener('submit', e => {
         servico: t(v.servico), endereco: t(v.endereco), valor, nota: t(v.nota) || null });
       if (error) return avisar(traduz(error));
       f.setAttribute('data-limpar', ''); agAberta = false; diaAgenda = v.data; mesAgenda = null;
-      await atualizar(); avisar('Marcado na sua agenda.');
+      await atualizar(); avisar('Marcado na sua agenda.'); pedirLembrete();
     } else if (f.id === 'form-completar' || f.id === 'form-dados') {
       const dados = { ...(f.id === 'form-dados' && U), ...v, nome: t(v.nome), oficio: t(v.oficio ?? U.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro', papel: v.papel || U.papel, ...('bio' in v && { bio: t(v.bio) }) };
       if ('whatsapp' in v) { dados.whatsapp = whatsappDe(v.whatsapp); if (dados.whatsapp === null) return avisar('Confira o WhatsApp: DDD e número, como (34) 99999-1234.'); }

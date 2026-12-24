@@ -25,8 +25,8 @@ export function traduz(err) {
   return 'Não deu certo agora. Tente de novo em instantes.';
 }
 
-// Colunas públicas do perfil (o telefone fica fechado no banco). O whatsapp nasce no supabase/fase2-17-12.sql e a bio no fase5-rede-social-24-12.sql.
-const COLUNAS = 'id,nome,bairro,papel,oficio,cat,a_partir,garantia_dias,foto_url,plano,plano_ate,bio';
+// Colunas públicas do perfil (o telefone fica fechado no banco). O whatsapp nasce no supabase/fase2-17-12.sql a bio no fase5-rede-social-24-12.sql e a capa no fase7-pedidos-parceira-24-12.sql.
+const COLUNAS = 'id,nome,bairro,papel,oficio,cat,a_partir,garantia_dias,foto_url,plano,plano_ate,bio,capa_url';
 // false = o supabase/fase2-17-12.sql ainda não rodou (sem a coluna whatsapp nem agenda.orcamento).
 export let bancoFase2 = true;
 // shortcut: lê sem o whatsapp enquanto o fase2-17-12.sql não rodou (coluna ausente = erro 42703); depois do SQL pode sair.
