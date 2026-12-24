@@ -130,8 +130,9 @@ const notifs = () => U ? D.posts.filter(p => p.prof === U.id).flatMap(p => p.com
 const notifNovas = () => notifs().filter(n => n.criado && n.criado > (localStorage.getItem(VISTO) || '') && n.autor !== U.id).length; // o próprio aviso não conta como novo
 function menu(rota) {
   const atual = ABA_DA_ROTA[rota] || rota;
+  if (menu.atual === atual) return; menu.atual = atual; // refazer a barra no meio de um toque perdia o toque
   $('#menu').innerHTML = ABAS.map(([id, nome, icone]) =>
-    `<a href="#${id}" class="menu-item ${id === 'publicar' ? 'menu-centro' : ''}" ${atual === id ? 'aria-current="page"' : ''} >
+    `<a href="#${id}" class="menu-item ${id === 'publicar' ? 'menu-centro' : ''}" ${atual === id ? 'aria-current="page"' : ''}>
       <span class="menu-ic">${ic(icone)}</span><span class="menu-txt">${nome}</span></a>`).join('');
 }
 const botaoTopo = (rota, nome, icone, n) => `<a class="cabeca-icbt" href="#${rota}" aria-label="${nome}${n ? `, ${n} nova${n > 1 ? 's' : ''}` : ''}">${ic(icone)}${n ? `<span class="menu-conta" aria-hidden="true">${n}</span>` : ''}</a>`;
