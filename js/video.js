@@ -61,7 +61,7 @@ function alternarPausa(caixa, v) {
   if (v.paused) { delete caixa.dataset.parado; tocar(v); } else { caixa.dataset.parado = ''; v.pause(); }
 }
 function pular(v, s) { if (v.duration) v.currentTime = pularPara(v.currentTime, s, v.duration); }
-function sinal(caixa, nome) {
+export function sinal(caixa, nome) {
   delete caixa.dataset.sinal; void caixa.offsetWidth; caixa.dataset.sinal = nome; // recomeça a animação
   clearTimeout(caixa.limpar); caixa.limpar = setTimeout(() => { delete caixa.dataset.sinal; }, 800);
 }

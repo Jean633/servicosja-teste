@@ -6,6 +6,22 @@ export const zonaDoToque = (x, largura) => x < largura / 3 ? 'voltar' : x > larg
 export const pularPara = (agora, s, duracao) => Math.max(0, Math.min(agora + s, duracao - 0.05));
 export const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+// Dois dedos na foto: abriu o dobro, fica 2x maior; nunca menor que o normal nem maior que 4x.
+export const ampliacao = (antes, agora) => Math.min(4, Math.max(1, agora / antes));
+// Puxar o feed: a faixa desce metade do que o dedo andou; a partir de 120 px de dedo, soltar atualiza.
+export const puxada = dedo => ({ altura: Math.min(88, Math.max(0, dedo / 2)), solta: dedo >= 120 });
+
+// Quando foi postado: "Há 2 horas", "Ontem", "Há 3 dias" e, depois de uma semana, a data.
+export function haQuanto(iso, agora = new Date()) {
+  const d = new Date(iso), min = Math.floor((agora - d) / 60000), n = (x, um, varios) => `Há ${x} ${x === 1 ? um : varios}`;
+  if (min < 1) return 'Agora'; // vale também para o relógio do celular atrasado
+  if (min < 60) return n(min, 'minuto', 'minutos');
+  if (min < 24 * 60) return n(Math.floor(min / 60), 'hora', 'horas');
+  const meiaNoite = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()), dias = Math.round((meiaNoite(agora) - meiaNoite(d)) / 864e5);
+  if (dias < 7) return dias === 1 ? 'Ontem' : n(dias, 'dia', 'dias');
+  return d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', ...(d.getFullYear() !== agora.getFullYear() && { year: 'numeric' }) });
+}
+
 export function distanciaKm(bairros, a, b) {
   const [x1, y1] = bairros[a] ?? [0, 0];
   const [x2, y2] = bairros[b] ?? [0, 0];

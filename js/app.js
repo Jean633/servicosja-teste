@@ -1,9 +1,10 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
-import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss } from './logica.js';
+import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVelocidade } from './video.js';
+import { ligarGestos } from './gestos.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -70,8 +71,8 @@ async function recarregar() {
 }
 // Em fila: cada pedido lê o banco depois de ser feito (pegar carona numa leitura já em andamento devolvia dado velho).
 let fila = Promise.resolve();
-function atualizar() {
-  fila = fila.then(recarregar).then(render).catch(e => { console.error(e); avisar(traduz(e)); }); // erro não trava a fila
+function atualizar(ordemNova = false) {
+  fila = fila.then(recarregar).then(() => { if (ordemNova) ordemTela = []; render(); }).catch(e => { console.error(e); avisar(traduz(e)); }); // erro não trava a fila
   return fila;
 }
 
@@ -110,15 +111,15 @@ const cabeca = (titulo, { voltar = '#feed', sub = '', direita = '', cor = '', ex
   `<header class="cabeca ${cor}"><div class="cabeca-linha">${voltar ? `<a class="cabeca-voltar" href="${voltar}" aria-label="Voltar">${ic('arrow-left')}</a>` : ''}
     <div class="cabeca-titulo"><h1>${titulo}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${direita}</div>${extra}</header>`;
 const precisaEntrar = (titulo, texto) => cabeca(titulo) + vazio('user', texto, '<a class="btn" href="#perfil">Entrar ou criar conta</a>');
-const carregando = titulo => cabeca(titulo) + '<p class="vazio">Carregando…</p>';
+const carregando = (titulo, voltar) => cabeca(titulo, { voltar }) + '<p class="vazio">Carregando…</p>';
 const midiaHtml = (p, w, cls = '', extra = '') => p.tipo === 'video'
   ? `<video class="${cls}" src="${esc(p.midia)}#t=0.1" preload="metadata" muted playsinline ${extra}></video>`
   : `<img class="${cls}" src="${esc(p.midia)}" alt="Foto do serviço" loading="lazy" width="${w}">`;
 
-// ---------- barra de baixo (ordem do Lovable da parceira, contador do Figma) ----------
-const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['agenda', 'Agenda', 'calendar-days'],
-  ['publicar', 'Publicar', 'plus'], ['chat', 'Chat', 'message-circle'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
-const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', prof: 'servicos', pagar: 'chat', pix: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
+// ---------- barra de baixo com 5 botões; chat e sino ficam no alto do feed, com o contador do Figma da parceira ----------
+const ABAS = [['feed', 'Feed', 'house'], ['servicos', 'Serviços', 'layout-grid'], ['publicar', 'Publicar', 'plus'],
+  ['agenda', 'Agenda', 'calendar-days'], ['perfil', 'Perfil', 'user']];
+const ABA_DA_ROTA = { reels: 'feed', ofertas: 'feed', chat: 'feed', notificacoes: 'feed', pagar: 'feed', prof: 'servicos', pix: 'perfil', salvos: 'perfil', favoritos: 'perfil', config: 'perfil', planos: 'perfil', anunciar: 'perfil', painel: 'perfil', termos: 'perfil', privacidade: 'perfil' };
 const outroDe = m => m.de === U.id ? m.para : m.de;
 const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
@@ -128,11 +129,12 @@ const notifs = () => U ? D.posts.filter(p => p.prof === U.id).flatMap(p => p.com
   .concat(D.avisos.map(a => ({ aviso: true, autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))) : [];
 const notifNovas = () => notifs().filter(n => n.criado && n.criado > (localStorage.getItem(VISTO) || '') && n.autor !== U.id).length; // o próprio aviso não conta como novo
 function menu(rota) {
-  const atual = ABA_DA_ROTA[rota] || rota, conta = { chat: chatNaoLidas(), notificacoes: notifNovas() };
+  const atual = ABA_DA_ROTA[rota] || rota;
   $('#menu').innerHTML = ABAS.map(([id, nome, icone]) =>
-    `<a href="#${id}" class="menu-item ${id === 'publicar' ? 'menu-centro' : ''}" ${atual === id ? 'aria-current="page"' : ''} aria-label="${nome}${conta[id] ? `, ${conta[id]} novas` : ''}">
-      <span class="menu-ic">${ic(icone)}${conta[id] ? `<span class="menu-conta" aria-hidden="true">${conta[id]}</span>` : ''}</span><span class="menu-txt" aria-hidden="true">${nome}</span></a>`).join('');
+    `<a href="#${id}" class="menu-item ${id === 'publicar' ? 'menu-centro' : ''}" ${atual === id ? 'aria-current="page"' : ''} >
+      <span class="menu-ic">${ic(icone)}</span><span class="menu-txt">${nome}</span></a>`).join('');
 }
+const botaoTopo = (rota, nome, icone, n) => `<a class="cabeca-icbt" href="#${rota}" aria-label="${nome}${n ? `, ${n} nova${n > 1 ? 's' : ''}` : ''}">${ic(icone)}${n ? `<span class="menu-conta" aria-hidden="true">${n}</span>` : ''}</a>`;
 
 // ---------- início ----------
 const abertos = new Set(); // posts com comentários abertos
@@ -147,6 +149,7 @@ function postsNaTela() {
   return posts;
 }
 const segue = id => !!U && D.seguindo.some(s => s.seguidor === U.id && s.seguido === id);
+const botaoSeguir = id => `<button class="seguir ${segue(id) ? 'seguindo' : ''}" data-seguir="${esc(id)}" aria-pressed="${segue(id)}">${segue(id) ? 'Seguindo' : 'Seguir'}</button>`;
 
 function comentariosPainel(p) {
   return `<div class="comentarios">${p.coms.length ? `<ul>${p.coms.map(c => `<li><strong>${esc(c.nome)}</strong> ${esc(c.texto)}</li>`).join('')}</ul>` : '<p class="vazio">Seja a primeira pessoa a comentar.</p>'}
@@ -157,16 +160,16 @@ function comentariosPainel(p) {
 
 function postCard(p) {
   const autor = pessoa(p.prof), meu = p.prof === U?.id;
-  const salvo = D.salvos.has(p.id), segueAutor = segue(p.prof);
+  const salvo = D.salvos.has(p.id);
   const linkAutor = meu ? '#perfil' : `#prof/${p.prof}`;
   const midia = !p.midia ? '' : p.tipo === 'video'
     ? `<a class="post-midia midia-video" data-fixo href="#reels/${p.id}" aria-label="Assistir o vídeo de ${esc(autor.nome)} em tela cheia">${midiaHtml(p, 900, '', 'loop data-auto')}<span class="play">${ic('play')}</span><span class="midia-tag">${ic('video')}Vídeo</span></a>`
-    : `<div class="post-midia">${midiaHtml(p, 900)}</div>`;
+    : `<div class="post-midia post-foto" data-fixo data-foto="${esc(p.id)}">${midiaHtml(p, 900)}<span class="reel-sinal s-curtir" aria-hidden="true">${ic('heart-cheio')}</span></div>`;
   return `<article class="post" id="post-${esc(p.id)}">
     <header class="post-topo"><a href="${linkAutor}" tabindex="-1" aria-hidden="true">${retrato(autor, 48)}</a>
       <div class="post-quem"><a class="post-autor" href="${linkAutor}">${esc(autor.nome)}</a> ${selo(autor)}<small>${esc(autor.oficio)}</small>
         <small class="post-meta">${estrela(autor)}<span>${ic('map-pin')}${esc(autor.bairro)} · Uberlândia</span></small></div>
-      ${meu ? '' : `<button class="seguir ${segueAutor ? 'seguindo' : ''}" data-seguir="${p.prof}" aria-pressed="${segueAutor}">${segueAutor ? 'Seguindo' : 'Seguir'}</button>`}</header>
+      ${meu ? '' : botaoSeguir(p.prof)}</header>
     ${meu && !assina() ? `<p class="so-voce">${ic('lock')}<span>Seu plano acabou: este post não aparece para os outros. <a href="#planos">Ver planos</a></span></p>` : ''}
     ${midia}
     <div class="post-acoes">
@@ -174,6 +177,7 @@ function postCard(p) {
       <button class="acao" data-comentar="${esc(p.id)}" aria-expanded="${abertos.has(p.id)}" aria-label="Comentar, ${p.coms.length} comentários">${ic('message-circle')}<span>${p.coms.length}</span></button>
       <button class="acao acao-salvar ${salvo ? 'ativo-salvo' : ''}" data-salvar="${esc(p.id)}" aria-pressed="${salvo}" aria-label="${salvo ? 'Tirar dos salvos' : 'Salvar'}">${ic('bookmark')}</button></div>
     <p class="post-legenda"><strong>${esc(autor.nome)}</strong> ${esc(p.texto)}</p>
+    <time class="post-quando" datetime="${esc(p.criado)}">${haQuanto(p.criado)}</time>
     ${p.coms.length ? `<button class="ver-coms" data-comentar="${esc(p.id)}">${abertos.has(p.id) ? 'Esconder comentários' : `Ver todos os ${p.coms.length} comentários`}</button>` : ''}
     ${abertos.has(p.id) ? comentariosPainel(p) : ''}</article>`;
 }
@@ -194,7 +198,8 @@ const faixaPatrocinadores = () => patrocinadores().length ? `<section class="pat
   }).join('')}</div></section>` : '';
 function telaFeed() {
   const posts = postsNaTela();
-  return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><span class="beta">Beta</span></header>
+  return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><nav class="topo-ics" aria-label="Conversas e avisos">${botaoTopo('chat', 'Chat', 'message-circle', chatNaoLidas())}${botaoTopo('notificacoes', 'Notificações', 'bell', notifNovas())}</nav></header>
+    <div class="puxar" aria-hidden="true">${ic('rotate-ccw')}</div>
     <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissão...</span></a></div>
     <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas">${ic('tag', 'atalho-ic')}<span><strong>Ofertas</strong><small>Descontos especiais</small></span>${ic('chevron-right', 'atalho-seta')}</a>
       <a class="atalho atalho-agenda" href="#agenda">${ic('calendar-days', 'atalho-ic')}<span><strong>Agenda</strong><small>Seus agendamentos</small></span>${ic('chevron-right', 'atalho-seta')}</a></div>
@@ -204,7 +209,22 @@ function telaFeed() {
         : vazio('image', 'Ainda não há publicações. Os profissionais assinantes mostram o trabalho aqui.', '<a class="btn" href="#servicos">Procurar profissional</a>')}</section>`;
 }
 
+// ---------- salvos e favoritos ----------
+// Só o que está no feed (plano em dia), do mais novo para o mais velho; o número do Acesso Rápido conta a mesma lista.
+const LISTAS = {
+  salvos: ['Salvos', 'Só você vê esta lista', 'bookmark', p => D.salvos.has(p.id), 'Nada salvo ainda. No feed, toque na fitinha embaixo do post para guardar aqui.'],
+  favoritos: ['Favoritos', 'Os posts que você curtiu', 'heart', p => p.curtiu, 'Você ainda não curtiu nenhum post. Dois toques na foto curtem.'],
+};
+const postsDaLista = qual => postsDoFeed().filter(LISTAS[qual][3]).sort((a, b) => b.criado.localeCompare(a.criado));
+function telaLista(qual) {
+  const [titulo, sub, icone, , nada] = LISTAS[qual];
+  if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para ver esta lista.') : carregando(titulo, '#perfil');
+  const posts = postsDaLista(qual);
+  return cabeca(titulo, { voltar: '#perfil', sub }) + (!D.pronto ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') : vazio(icone, nada, '<a class="btn" href="#feed">Ver o feed</a>'));
+}
+
 // ---------- vídeos em tela cheia ----------
+let veioDe = '#feed'; // Fechar volta para a tela de onde o vídeo abriu
 function telaReels() {
   const videos = postsNaTela().filter(p => p.tipo === 'video' && p.midia);
   const vel = v => `${virgula(v)}x`, nomeVel = VELOCIDADES.find(([v]) => v === player.velocidade)[1];
@@ -212,7 +232,7 @@ function telaReels() {
     <div class="reels-topo"><strong>Vídeos</strong><div class="reels-ajustes">${!videos.length ? '' : `
       <button type="button" class="reels-bt ${player.som ? '' : 'reels-mudo'}" data-acao="som">${ic(player.som ? 'volume-2' : 'volume-x')}<span>${player.som ? 'Tirar som' : 'Ligar som'}</span></button>
       <button type="button" class="reels-bt" data-acao="vel-abrir" aria-expanded="${player.menu}" aria-label="Velocidade: ${nomeVel}">${ic('gauge')}<span>${vel(player.velocidade)}</span></button>`}
-      <a class="reels-bt" href="#feed">${ic('x')}<span>Fechar</span></a></div>
+      <a class="reels-bt" href="${esc(veioDe)}">${ic('x')}<span>Fechar</span></a></div>
       ${player.menu ? `<div class="reels-vel" role="group" aria-label="Velocidade do vídeo">${VELOCIDADES.map(([v, nome]) =>
         `<button type="button" data-vel="${v}" aria-pressed="${v === player.velocidade}"><strong>${vel(v)}</strong>${nome}</button>`).join('')}</div>` : ''}</div>
     ${!D.pronto ? '<p class="reels-espera">Carregando…</p>' : !videos.length ? vazio('video', 'Nenhum vídeo ainda.') : videos.map((p, i) => {
@@ -289,9 +309,9 @@ function buscar(txt) {
 }
 
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------
-function perfilTopo(p, { capa, botao, numeros, local, nota, fotoEditar }) {
-  return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<button class="perfil-voltar" data-acao="voltar">Voltar</button></div>
-    <div class="perfil-corpo"><span class="perfil-foto">${retrato(p, 112)}${fotoEditar ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
+function perfilTopo(p, { capa, botao, numeros, local, nota, meu }) {
+  return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<div class="perfil-topo"><button class="perfil-voltar" data-acao="voltar">Voltar</button>${meu ? `<a class="perfil-voltar" href="#config">${ic('settings')}Configurações</a>` : ''}</div></div>
+    <div class="perfil-corpo">${meu ? '' : botaoSeguir(p.id)}<span class="perfil-foto">${retrato(p, 112)}${meu ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
       <h1>${esc(p.nome)} ${selo(p)}</h1>${p.oficio ? `<p class="perfil-oficio">${esc(p.oficio)}</p>` : ''}
       ${nota || ''}<p class="perfil-local">${local}</p>${botao}
       ${numeros ? `<dl class="numeros">${numeros.map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>` : ''}</div></section>`;
@@ -390,7 +410,7 @@ function marcarLidas(id) {
   const novas = D.msgs.filter(m => m.de === id && m.para === U.id && !m.lida);
   if (!novas.length) return;
   novas.forEach(m => { m.lida = true; });
-  sb.from('mensagens').update({ lida: true }).in('id', novas.map(m => m.id)).then(() => menu('chat'));
+  sb.from('mensagens').update({ lida: true }).in('id', novas.map(m => m.id)).then(); // sem o then o pedido não sai
 }
 
 async function mandar(para, campos) {
@@ -626,30 +646,36 @@ function telaPerfil() {
       <p class="nota-pag">Versão de teste do ServiçosJá. Seu e-mail não aparece para ninguém.</p></div>`;
   }
   const me = eu(), meus = D.posts.filter(p => p.prof === U.id);
-  const salvos = D.salvos.size, curtidos = D.posts.filter(p => p.curtiu).length;
   return perfilTopo(me, {
-    fotoEditar: true,
+    meu: true,
     local: `<span>${ic('map-pin')}${esc(U.bairro)} · Uberlândia</span>`,
     botao: modo() === 'profissional' ? `<a class="btn btn-grande" href="#publicar">${ic('plus')}Publicar trabalho</a>` : `<a class="btn btn-grande" href="#servicos">${ic('search')}Procurar serviço</a>`,
     numeros: modo() === 'profissional' ? [['Publicações', meus.length], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id).length]] : null,
   }) + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>
-    ${modo() === 'profissional' ? `<details class="bloco" ${U.cat ? '' : 'open'}><summary class="bloco-titulo">${ic('pencil')}Seus dados de profissional</summary>
-      <form id="form-dados" class="form"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
-        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${camposProf(me)}
-        ${bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
-          <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}</div><button class="btn" type="submit">Salvar</button></form></details>` : ''}
     <section class="bloco"><h2 class="bloco-titulo">Acesso Rápido</h2><div class="acesso">
-      ${[['heart', 'Favoritos', curtidos, '#feed'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', salvos, '#feed']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
-    ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${galeria(meus) || '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>` : ''}
-    <ul class="lista-links">${modo() === 'profissional' ? `<li><a href="#painel">${ic('trending-up')}<span>Painel${ehPro() ? '' : ' · Pro'}</span>${ic('chevron-right', 'seta')}</a></li>` : ''}<li><a href="#planos">${ic('crown')}<span>${assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'}</span>${ic('chevron-right', 'seta')}</a></li>
-      <li><a href="#anunciar">${ic('megaphone')}<span>Anunciar no ServiçosJá</span>${ic('chevron-right', 'seta')}</a></li>
-      <li><a href="#termos">${ic('file-text')}<span>Termos de uso</span>${ic('chevron-right', 'seta')}</a></li>
-      <li><a href="#privacidade">${ic('shield-check')}<span>Política de privacidade</span>${ic('chevron-right', 'seta')}</a></li></ul>
-    <p class="nota-pag">Conta: ${esc(U.email)}</p>
-    <div class="perfil-rodape"><button class="btn btn-claro" data-acao="sair">${ic('log-out')}Sair</button></div>`;
+      ${[['heart', 'Favoritos', postsDaLista('favoritos').length, '#favoritos'], ['history', 'Histórico', D.agenda.length, '#agenda'], ['bookmark', 'Salvos', postsDaLista('salvos').length, '#salvos']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
+    ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${galeria(meus) || '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>` : ''}`;
 }
 const alternar = () => `<button role="radio" aria-checked="${modo() === 'cliente'}" data-modo="cliente">Quero contratar</button>
   <button role="radio" aria-checked="${modo() === 'profissional'}" data-modo="profissional">Sou profissional</button>`;
+
+// ---------- configurações: tudo num botão só, no alto do perfil ----------
+const paiConfig = () => U ? '#config' : '#perfil'; // Planos, anúncio e termos também abrem sem conta
+function telaConfig(arg) {
+  const titulo = arg === 'dados' ? 'Seus dados' : 'Configurações', prof = modo() === 'profissional';
+  if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para abrir as configurações.') : carregando(titulo, '#perfil');
+  if (arg === 'dados' && prof) return cabeca(titulo, { voltar: '#config', sub: 'Aparecem no seu perfil e na busca' }) + `<form id="form-dados" class="form conteudo"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
+        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${camposProf(eu())}
+        ${bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
+          <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}</div><button class="btn btn-grande" type="submit">Salvar</button></form>`;
+  const linhas = [
+    ...(prof ? [['config/dados', 'pencil', 'Seus dados'], ['painel', 'trending-up', `Painel${ehPro() ? '' : ' · Pro'}`]] : []),
+    ['planos', 'crown', assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'], ['anunciar', 'megaphone', 'Anunciar no ServiçosJá'],
+    ['termos', 'file-text', 'Termos de uso'], ['privacidade', 'shield-check', 'Política de privacidade'],
+  ];
+  return cabeca(titulo, { voltar: '#perfil' }) + `<ul class="lista-links">${linhas.map(([h, i, nome]) => `<li><a href="#${h}">${ic(i)}<span>${nome}</span>${ic('chevron-right', 'seta')}</a></li>`).join('')}</ul>
+    <div class="perfil-rodape"><button class="btn btn-claro" data-acao="sair">${ic('log-out')}Sair</button><p class="nota-pag">Conta: ${esc(U.email)}</p></div>`;
+}
 
 let querPlano = null;
 const precoPlano = id => PRECOS[id] == null ? 'R$ —' : reais(PRECOS[id]);
@@ -665,7 +691,7 @@ function telaPlanos() {
   const botao = id => plano === id ? `<span class="plano-atual">${ic('badge-check')}Seu plano${ate ? ` até ${esc(ate)}` : ''}</span>`
       + (ate && PIX_LIGADO ? `<button class="btn btn-texto btn-mini" data-acao="assinar" data-plano="${id}">Renovar</button>` : '')
     : `<button class="btn ${id === 'pro' ? '' : 'btn-claro'}" data-acao="assinar" data-plano="${id}">Assinar</button>`;
-  return cabeca('Planos', { voltar: '#perfil' }) + `<div class="conteudo"><p class="sub">No Grátis você tem perfil, aparece na busca e recebe orçamento pelo chat. Para aparecer no feed de quem ainda não te conhece, escolha um plano.</p>
+  return cabeca('Planos', { voltar: paiConfig() }) + `<div class="conteudo"><p class="sub">No Grátis você tem perfil, aparece na busca e recebe orçamento pelo chat. Para aparecer no feed de quem ainda não te conhece, escolha um plano.</p>
     <table class="tabela-planos"><caption class="sr">Básico e Pro lado a lado</caption>
       <thead><tr><td></td><th scope="col">Básico<small><b>${precoPlano('basico')}</b>por mês</small></th><th scope="col" class="col-pro">Pro ${selo({ pro: true })}<small><b>${precoPlano('pro')}</b>por mês</small></th></tr></thead>
       <tbody>${linhas.map(([t, b, p]) => `<tr><th scope="row">${t}</th><td>${marca(b)}</td><td class="col-pro">${marca(p)}</td></tr>`).join('')}</tbody>
@@ -679,7 +705,7 @@ let planoAnuncio = 'mes', cupomAnuncio = null, cupomErro = '';
 function telaAnunciar() {
   const p = PLANOS_ANUNCIO.find(x => x.id === planoAnuncio) || PLANOS_ANUNCIO[0], c = contaAnuncio(p, cupomAnuncio);
   const convite = Object.values(CUPONS)[0]; // a faixa diz o que o cupom dá; sem cupom, ninguém ganha dias grátis
-  return cabeca('Anuncie no ServiçosJá', { voltar: '#perfil' }) + `<div class="conteudo">
+  return cabeca('Anuncie no ServiçosJá', { voltar: paiConfig() }) + `<div class="conteudo">
     <p class="sub">Seu banner aparece no feed, logo abaixo de Ofertas e Agenda, para quem procura serviço em Uberlândia.</p>
     ${convite ? `<div class="cartao anuncio-gratis">${ic('sparkles')}<p><strong>Recebeu um cupom?</strong><small>Ganha ${convite.diasGratis} dias grátis no feed e ${Math.round(convite.desconto * 100)}&nbsp;% de desconto no plano de 1 mês.</small></p></div>` : ''}
     <h2 class="titulo-secao">Escolha o plano</h2>
@@ -822,8 +848,8 @@ function registrarVisita(id) {
 }
 function telaPainel() {
   if (!U) return precisaEntrar('Painel', 'Entre na sua conta para ver o seu painel.');
-  if (!ehPro()) return cabeca('Painel', { voltar: '#perfil' }) + vazio('trending-up', 'O painel é do plano Pro: para quantos perfis seu post foi entregue, quem recebeu, quem curtiu e quem visitou seu perfil.', '<a class="btn" href="#planos">Conheça o Pro</a>');
-  if (!P.lido) return carregando('Painel');
+  if (!ehPro()) return cabeca('Painel', { voltar: '#config' }) + vazio('trending-up', 'O painel é do plano Pro: para quantos perfis seu post foi entregue, quem recebeu, quem curtiu e quem visitou seu perfil.', '<a class="btn" href="#planos">Conheça o Pro</a>');
+  if (!P.lido) return carregando('Painel', '#config');
   const meus = D.posts.filter(p => p.prof === U.id);
   const perfis = new Set(P.entregas.map(e => e.usuario)), visitantes = [...new Set(P.visitas.map(v => v.visitante))];
   const nomes = ids => ids.map(pessoa).filter(Boolean).map(q => `<li><a href="#prof/${esc(q.id)}">${retrato(q, 32)}<span>${esc(q.nome)}</span></a></li>`).join('');
@@ -833,7 +859,7 @@ function telaPainel() {
       <span class="painel-post-txt"><strong>${esc(p.texto || 'Publicação')}</strong><small>Entregue para ${rec.length} perfil${rec.length === 1 ? '' : 's'} · ${p.curtidas} curtida${p.curtidas === 1 ? '' : 's'}</small></span>${ic('chevron-down', 'seta')}</summary>
       <h3 class="painel-sub">Receberam</h3>${lista(rec, 'Ainda não apareceu no feed de ninguém.')}
       <h3 class="painel-sub">Curtiram</h3>${lista(p.curtiram, 'Ninguém curtiu ainda.')}</details>`; };
-  return cabeca('Painel', { voltar: '#perfil', sub: 'Plano Pro' }) + `<div class="conteudo">
+  return cabeca('Painel', { voltar: '#config', sub: 'Plano Pro' }) + `<div class="conteudo">
     <dl class="numeros cartao">${[['Entregas', P.entregas.length], ['Perfis alcançados', perfis.size], ['Curtidas', meus.reduce((s, p) => s + p.curtidas, 0)], ['Visitas ao perfil', P.visitas.length]].map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>
     <section class="bloco"><h2 class="bloco-titulo">${ic('image')}Seus posts</h2>${meus.length ? meus.map(post).join('') : '<p class="vazio">Você ainda não publicou. <a href="#publicar">Publicar agora</a></p>'}</section>
     <section class="bloco"><h2 class="bloco-titulo">${ic('eye')}Quem visitou seu perfil</h2>${lista(visitantes, 'Ninguém visitou ainda.')}</section></div>`;
@@ -850,7 +876,7 @@ function telaTexto(qual) {
       .then(t => { textos[qual] = mdParaHtml(t); }, () => { delete textos[qual]; avisar('Não deu para abrir o texto. Confira a internet.'); })
       .then(() => { if (location.hash === '#' + qual) render(); });
   }
-  return cabeca(titulo, { voltar: '#perfil' }) + `<div class="conteudo"><p class="rascunho">${ic('file-text')}<span><strong>Rascunho.</strong> Ainda não foi aprovado e pode mudar.</span></p>
+  return cabeca(titulo, { voltar: paiConfig() }) + `<div class="conteudo"><p class="rascunho">${ic('file-text')}<span><strong>Rascunho.</strong> Ainda não foi aprovado e pode mudar.</span></p>
     <article class="texto-legal">${textos[qual] ?? '<p class="vazio">Carregando…</p>'}</article></div>`;
 }
 
@@ -879,16 +905,17 @@ function render() {
   const telas = {
     feed: telaFeed, reels: telaReels, ofertas: telaOfertas, servicos: () => telaServicos(arg), prof: () => telaProf(arg),
     chat: () => arg ? telaChat(arg) : telaChatLista(), pagar: () => telaPagar(arg), agenda: telaAgenda,
-    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, pix: telaPix, planos: telaPlanos, anunciar: telaAnunciar, painel: telaPainel,
+    publicar: () => telaPublicar(arg), notificacoes: telaNotificacoes, perfil: telaPerfil, salvos: () => telaLista('salvos'), favoritos: () => telaLista('favoritos'), config: () => telaConfig(arg), pix: telaPix, planos: telaPlanos, anunciar: telaAnunciar, painel: telaPainel,
     termos: () => telaTexto('termos'), privacidade: () => telaTexto('privacidade'),
   };
   const n = telas[nome] ? nome : 'feed';
   if (U?.semPerfil && n !== 'perfil') { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
   if (n !== 'publicar' && n !== 'anunciar' && previaPub) { URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; }
+  if (n !== 'reels') veioDe = location.hash || '#feed';
   document.body.dataset.tela = n;
   const tela = $('#tela');
   const mesma = render.ultima === location.hash;
-  const parcial = mesma && !!tela.querySelector('video'), tinhaReel = !!$('.reel');
+  const parcial = mesma && !!tela.querySelector('video, [data-fixo]'), tinhaReel = !!$('.reel');
   const rolagem = window.scrollY, rolReels = $('#reels')?.scrollTop;
   if (!mesma) { ordemTela = []; player.menu = false; }
   // Re-render na mesma tela guarda o que a pessoa está digitando.
@@ -929,12 +956,18 @@ function alternarLinha(tabela, linha, tem) {
   });
 }
 
+// Dois toques nunca descurtem; sem conta, leva para entrar.
+const curtir = post => { const p = D.posts.find(x => x.id === post); if (!p?.curtiu) alternarLinha('curtidas', { post, usuario: U?.id }, false); return !!U; };
+ligarGestos({ curtir, atualizar: () => atualizar(true) });
 ligarVideos({
+  curtir,
   redesenhar: () => render(),
   fecharPainel: post => { const tinha = abertos.delete(post); if (tinha) render(); return tinha; },
-  curtir: post => { const p = D.posts.find(x => x.id === post); if (!p?.curtiu) alternarLinha('curtidas', { post, usuario: U?.id }, false); return !!U; }, // dois toques nunca descurtem
 });
 document.addEventListener('click', e => {
+  if (e.target.closest('a[href="#feed"]') && $('.puxar')) { // já está no feed: sobe até o começo
+    e.preventDefault(); return window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
   if (d.curtir) { const p = D.posts.find(x => x.id === d.curtir); alternarLinha('curtidas', { post: d.curtir, usuario: U?.id }, p?.curtiu); }
@@ -947,7 +980,7 @@ document.addEventListener('click', e => {
     const erro = await salvarPerfil(U.id, { ...U, papel: d.modo }); if (erro) return avisar(erro);
     U = await quemEsta(); await atualizar();
     avisar(d.modo === 'cliente' ? 'Modo de quem contrata.' : U.cat ? 'Modo profissional: publicar, ofertas e orçamentos.' : 'Complete seus dados de profissional para aparecer na busca.');
-    if (d.modo === 'profissional' && !U.cat) location.hash = '#perfil';
+    if (d.modo === 'profissional' && !U.cat) location.hash = '#config/dados';
   });
   else if (d.dia) { diaAgenda = d.dia; mesAgenda = null; render(); }
   else if (d.mes) { const r = dataDeIso(diaAgenda), [a, m] = mesAgenda ?? [r.getFullYear(), r.getMonth()]; const x = new Date(a, m + Number(d.mes), 1); mesAgenda = [x.getFullYear(), x.getMonth()]; render(); }
@@ -979,7 +1012,7 @@ document.addEventListener('click', e => {
   else if (d.acao === 'pix-conferir') umPorVez(async () => { if (['aguardando', 'vencida'].includes(await conferirPix())) avisar('O pagamento ainda não apareceu. Confira no app do banco.'); });
   else if (d.acao === 'copiar-pix') (navigator.clipboard?.writeText(pix.qr_code) ?? Promise.reject()).then(() => avisar('Código copiado. Agora cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
   else if (d.acao === 'ag-abrir') { agAberta = !agAberta; render(); }
-  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); await sair(); U = null; ouvirMensagens(); await atualizar(); avisar('Você saiu da conta.'); });
+  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); await sair(); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Você saiu da conta.'); });
 });
 
 document.addEventListener('input', e => {
