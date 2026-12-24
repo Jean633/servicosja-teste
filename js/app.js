@@ -1244,7 +1244,7 @@ function abrirFolha(titulo, corpo) {
   if (!folha.open) folha.showModal();
 }
 const fecharFolha = () => { if (folha.open) folha.close(); };
-folha.addEventListener('close', () => { folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
+folha.addEventListener('close', () => { if (folha.open) return; /* o evento chega depois: outra folha já abriu */ folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
 folha.addEventListener('click', e => { if (e.target === folha) fecharFolha(); }); // tocou fora
 const opcoes = linhas => `<ul class="folha-opcoes">${linhas.map(([icone, nome, dados, perigo]) => `<li><button type="button" class="${perigo ? 'perigo' : ''}" ${dados}>${ic(icone)}${nome}</button></li>`).join('')}</ul>`;
 const primeiroNome = id => esc(pessoa(id)?.nome.split(' ')[0] || 'esta pessoa');
@@ -1359,9 +1359,9 @@ function render() {
   if (n === 'reels') { const r = $('#reels'); if (!mesma || !tinhaReel) document.getElementById('reel-' + arg)?.scrollIntoView({ block: 'start' }); else if (!parcial) r.scrollTop = rolReels; }
   if (parcial) { /* nada saiu do lugar */ } else if (mesma) window.scrollTo(0, rolagem); else { window.scrollTo(0, altura); tela.focus({ preventScroll: true }); }
   if (!mesma && n === 'servicos' && !arg && q.get('buscar')) $('#busca')?.focus();
-  if (irParaCom && document.getElementById('c-' + irParaCom)) { // de novo quando a foto do post abre: ela empurra os comentários
-    const mostrar = () => document.getElementById('c-' + q.get('c'))?.scrollIntoView({ block: 'center' }), foto = tela.querySelector('.post-midia img'); irParaCom = null; mostrar();
-    if (foto && !foto.complete) foto.addEventListener('load', mostrar, { once: true });
+  if (irParaCom && document.getElementById('c-' + irParaCom)) { // de novo quando a foto ou o vídeo do post abre: ele empurra os comentários
+    const mostrar = () => document.getElementById('c-' + q.get('c'))?.scrollIntoView({ block: 'center' }), midia = tela.querySelector('.post-midia img, .post-midia video'); irParaCom = null; mostrar();
+    if (midia && !midia.complete && !midia.readyState) midia.addEventListener(midia.matches('video') ? 'loadedmetadata' : 'load', mostrar, { once: true });
   }
   render.ultima = location.hash;
   pintarAudio();
