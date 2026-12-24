@@ -1,8 +1,9 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, REGRA_FEED } from './dados.js';
-import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio } from './logica.js';
+import { pesoDestaque, sugerir, ordenarFeed, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2 } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
+import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVelocidade } from './video.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
 // o que é nosso está em pendentes/parceria-app-12-12/servicosja-melhorias-propostas.md.
@@ -89,7 +90,6 @@ function avisar(txt) {
 
 // ---------- peças visuais ----------
 // Ícones Lucide (icons/, licença ISC) pintados pela cor do texto; caminho relativo para servir em subpasta.
-const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ic = (nome, cls = '') => `<span class="ic ${cls}" style="--i:url(icons/${nome}.svg)" aria-hidden="true"></span>`;
 const selo = p => p?.pro ? `<span class="selo" role="img" aria-label="Verificado" title="Verificado">${ic('badge-check')}</span>` : '';
 const estrela = p => p?.avaliacoes ? `<span class="nota">${ic('star-cheia', 'estrela')}${virgula(p.nota.toFixed(1))}</span>` : '<span class="nota">Novo</span>';
@@ -111,8 +111,8 @@ const cabeca = (titulo, { voltar = '#feed', sub = '', direita = '', cor = '', ex
     <div class="cabeca-titulo"><h1>${titulo}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${direita}</div>${extra}</header>`;
 const precisaEntrar = (titulo, texto) => cabeca(titulo) + vazio('user', texto, '<a class="btn" href="#perfil">Entrar ou criar conta</a>');
 const carregando = titulo => cabeca(titulo) + '<p class="vazio">Carregando…</p>';
-const midiaHtml = (p, w, cls = '') => p.tipo === 'video'
-  ? `<video class="${cls}" src="${esc(p.midia)}#t=0.1" preload="metadata" muted playsinline></video>`
+const midiaHtml = (p, w, cls = '', extra = '') => p.tipo === 'video'
+  ? `<video class="${cls}" src="${esc(p.midia)}#t=0.1" preload="metadata" muted playsinline ${extra}></video>`
   : `<img class="${cls}" src="${esc(p.midia)}" alt="Foto do serviço" loading="lazy" width="${w}">`;
 
 // ---------- barra de baixo (ordem do Lovable da parceira, contador do Figma) ----------
@@ -138,6 +138,14 @@ function menu(rota) {
 const abertos = new Set(); // posts com comentários abertos
 const planoDe = p => pessoa(p.prof)?.plano || 'gratis';
 const postsDoFeed = () => [...D.posts.filter(p => p.prof === U?.id), ...ordenarFeed(D.posts.filter(p => p.prof !== U?.id), planoDe, REGRA_FEED)];
+// A ordem de quando a tela abriu: curtir muda o lugar do post no feed e trocaria o vídeo debaixo do dedo. Post novo entra no fim.
+let ordemTela = [];
+function postsNaTela() {
+  const lugar = p => { const i = ordemTela.indexOf(p.id); return i < 0 ? ordemTela.length : i; };
+  const posts = postsDoFeed().sort((a, b) => lugar(a) - lugar(b));
+  ordemTela = posts.map(p => p.id);
+  return posts;
+}
 const segue = id => !!U && D.seguindo.some(s => s.seguidor === U.id && s.seguido === id);
 
 function comentariosPainel(p) {
@@ -152,9 +160,9 @@ function postCard(p) {
   const salvo = D.salvos.has(p.id), segueAutor = segue(p.prof);
   const linkAutor = meu ? '#perfil' : `#prof/${p.prof}`;
   const midia = !p.midia ? '' : p.tipo === 'video'
-    ? `<a class="post-midia midia-video" href="#reels/${p.id}" aria-label="Assistir o vídeo de ${esc(autor.nome)} em tela cheia">${midiaHtml(p, 900)}<span class="play">${ic('play')}</span><span class="midia-tag">${ic('video')}Vídeo</span></a>`
+    ? `<a class="post-midia midia-video" data-fixo href="#reels/${p.id}" aria-label="Assistir o vídeo de ${esc(autor.nome)} em tela cheia">${midiaHtml(p, 900, '', 'loop data-auto')}<span class="play">${ic('play')}</span><span class="midia-tag">${ic('video')}Vídeo</span></a>`
     : `<div class="post-midia">${midiaHtml(p, 900)}</div>`;
-  return `<article class="post">
+  return `<article class="post" id="post-${esc(p.id)}">
     <header class="post-topo"><a href="${linkAutor}" tabindex="-1" aria-hidden="true">${retrato(autor, 48)}</a>
       <div class="post-quem"><a class="post-autor" href="${linkAutor}">${esc(autor.nome)}</a> ${selo(autor)}<small>${esc(autor.oficio)}</small>
         <small class="post-meta">${estrela(autor)}<span>${ic('map-pin')}${esc(autor.bairro)} · Uberlândia</span></small></div>
@@ -185,7 +193,7 @@ const faixaPatrocinadores = () => patrocinadores().length ? `<section class="pat
       : `<button type="button" class="patro-card" data-patro="${i}" aria-label="${esc(rotulo)}">${dentro}</button>`;
   }).join('')}</div></section>` : '';
 function telaFeed() {
-  const posts = postsDoFeed();
+  const posts = postsNaTela();
   return `<header class="topo"><a href="#feed" class="marca" aria-label="ServiçosJá, início"><img src="img/marca-branca.png" alt="" width="30" height="22"><span class="marca-nome">Serviços<span>Já</span></span></a><span class="beta">Beta</span></header>
     <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Procure por serviços, profissão...</span></a></div>
     <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas">${ic('tag', 'atalho-ic')}<span><strong>Ofertas</strong><small>Descontos especiais</small></span>${ic('chevron-right', 'atalho-seta')}</a>
@@ -198,13 +206,23 @@ function telaFeed() {
 
 // ---------- vídeos em tela cheia ----------
 function telaReels() {
-  const videos = postsDoFeed().filter(p => p.tipo === 'video' && p.midia);
+  const videos = postsNaTela().filter(p => p.tipo === 'video' && p.midia);
+  const vel = v => `${virgula(v)}x`, nomeVel = VELOCIDADES.find(([v]) => v === player.velocidade)[1];
   return `<div class="reels" id="reels">
-    <div class="reels-topo"><strong>Vídeos</strong><a class="reels-fechar" href="#feed">${ic('x')}<span>Fechar</span></a></div>
-    ${!videos.length ? vazio('video', 'Nenhum vídeo ainda.') : videos.map((p, i) => {
+    <div class="reels-topo"><strong>Vídeos</strong><div class="reels-ajustes">${!videos.length ? '' : `
+      <button type="button" class="reels-bt ${player.som ? '' : 'reels-mudo'}" data-acao="som">${ic(player.som ? 'volume-2' : 'volume-x')}<span>${player.som ? 'Tirar som' : 'Ligar som'}</span></button>
+      <button type="button" class="reels-bt" data-acao="vel-abrir" aria-expanded="${player.menu}" aria-label="Velocidade: ${nomeVel}">${ic('gauge')}<span>${vel(player.velocidade)}</span></button>`}
+      <a class="reels-bt" href="#feed">${ic('x')}<span>Fechar</span></a></div>
+      ${player.menu ? `<div class="reels-vel" role="group" aria-label="Velocidade do vídeo">${VELOCIDADES.map(([v, nome]) =>
+        `<button type="button" data-vel="${v}" aria-pressed="${v === player.velocidade}"><strong>${vel(v)}</strong>${nome}</button>`).join('')}</div>` : ''}</div>
+    ${!D.pronto ? '<p class="reels-espera">Carregando…</p>' : !videos.length ? vazio('video', 'Nenhum vídeo ainda.') : videos.map((p, i) => {
       const a = pessoa(p.prof), meu = p.prof === U?.id, salvo = D.salvos.has(p.id);
       return `<article class="reel" id="reel-${p.id}" aria-label="Vídeo ${i + 1} de ${videos.length}: ${esc(a.nome)}">
-        <video class="reel-img" src="${esc(p.midia)}" playsinline loop controls preload="metadata"></video>
+        <div class="reel-player" data-fixo data-post="${esc(p.id)}" tabindex="0" role="button" aria-label="Pausar ou continuar o vídeo">
+          <video class="reel-img" src="${esc(p.midia)}" muted playsinline loop preload="metadata" data-auto></video>
+          <span class="reel-sinal s-parado" aria-hidden="true">${ic('play')}</span><span class="reel-sinal s-curtir" aria-hidden="true">${ic('heart-cheio')}</span>
+          <span class="reel-sinal s-voltar" aria-hidden="true">${ic('chevrons-left')}5 s</span><span class="reel-sinal s-adiantar" aria-hidden="true">${ic('chevrons-right')}5 s</span>
+          <span class="reel-sinal s-rapido" aria-hidden="true">2x${ic('chevrons-right')}</span></div>
         <div class="reel-info"><a class="reel-autor" href="${meu ? '#perfil' : `#prof/${p.prof}`}">${retrato(a, 40)}<strong>${esc(a.nome)}</strong> ${selo(a)}</a>
           <p>${esc(p.texto)}</p>${meu ? '' : `<a class="btn btn-mini" href="#chat/${p.prof}">${ic('message-circle')}Enviar mensagem</a>`}</div>
         <div class="reel-acoes">
@@ -212,6 +230,7 @@ function telaReels() {
           <button class="acao" data-comentar="${esc(p.id)}" aria-expanded="${abertos.has(p.id)}">${ic('message-circle')}<span>Comentar</span><small>${p.coms.length}</small></button>
           <button class="acao ${salvo ? 'ativo-salvo' : ''}" data-salvar="${esc(p.id)}" aria-pressed="${salvo}">${ic('bookmark')}<span>${salvo ? 'Salvo' : 'Salvar'}</span></button>
           <a class="acao" href="${meu ? '#perfil' : `#prof/${p.prof}`}">${ic('user')}<span>Perfil</span></a></div>
+        <div class="reel-tempo" data-fixo><input type="range" min="0" max="1000" step="1" value="0" aria-label="Tempo do vídeo"><output aria-hidden="true"></output></div>
         ${abertos.has(p.id) ? `<div class="reel-comentarios">${comentariosPainel(p)}</div>` : ''}
       </article>`;
     }).join('')}</div>`;
@@ -836,6 +855,23 @@ function telaTexto(qual) {
 }
 
 // ---------- roteador ----------
+// Passa a tela velha para a nova mexendo só no que mudou: vídeo tocando não para nem pisca. Quem tem data-fixo cuida de si (video.js).
+function ajustar(velho, novo) {
+  if (velho.hasAttribute('data-fixo') && novo.hasAttribute('data-fixo')) return;
+  if (velho.hasAttribute('data-limpar')) velho.reset(); // formulário já enviado
+  for (const { name } of [...velho.attributes]) if (name !== 'open' && !novo.hasAttribute(name)) velho.removeAttribute(name);
+  for (const { name, value } of novo.attributes) if (velho.getAttribute(name) !== value) velho.setAttribute(name, value);
+  const filhos = [...novo.childNodes];
+  filhos.forEach((n, i) => {
+    if (n.id && [...velho.children].some(c => c.id === n.id)) while (velho.childNodes[i].id !== n.id) velho.childNodes[i].remove(); // saiu um post antes deste
+    const v = velho.childNodes[i];
+    if (!v) velho.append(n);
+    else if (v.nodeName !== n.nodeName || (v.id || '') !== (n.id || '')) v.replaceWith(n);
+    else if (n.nodeType === 1) ajustar(v, n);
+    else if (v.nodeValue !== n.nodeValue) v.nodeValue = n.nodeValue;
+  });
+  while (velho.childNodes.length > filhos.length) velho.lastChild.remove();
+}
 function render() {
   const [rota, qs] = (location.hash.slice(1) || 'feed').split('?');
   const q = new URLSearchParams(qs || '');
@@ -852,9 +888,9 @@ function render() {
   document.body.dataset.tela = n;
   const tela = $('#tela');
   const mesma = render.ultima === location.hash;
-  // Mesma tela com vídeo tocando: não redesenha por baixo dele.
-  if (mesma && [...tela.querySelectorAll('video')].some(v => !v.paused)) { menu(n); return; }
+  const parcial = mesma && !!tela.querySelector('video'), tinhaReel = !!$('.reel');
   const rolagem = window.scrollY, rolReels = $('#reels')?.scrollTop;
+  if (!mesma) { ordemTela = []; player.menu = false; }
   // Re-render na mesma tela guarda o que a pessoa está digitando.
   const ativo = document.activeElement;
   const enviado = ativo?.form?.hasAttribute('data-limpar');
@@ -862,17 +898,18 @@ function render() {
   const chave = c => `${c.form.id || c.form.className}|${c.form.dataset.post || ''}|${c.name}`;
   const caixa = c => c.type === 'checkbox'; // caixa guarda o marcado, não o value
   const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chave(c), caixa(c) ? c.checked : c.value])) : null;
-  tela.innerHTML = telas[n]();
+  if (parcial) { const nova = tela.cloneNode(false); nova.innerHTML = telas[n](); ajustar(tela, nova); } else tela.innerHTML = telas[n]();
   if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c[caixa(c) ? 'checked' : 'value'] = campos.get(chave(c)); });
   if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); if (digitando[0] === 'busca') buscar(digitando[1]); } }
   const leg = $('#legenda'); if (leg) $('#conta-legenda').textContent = `${leg.value.length}/1000 caracteres`;
   menu(n);
   if (n === 'chat' && arg) { const m = $('#mensagens'); if (m) m.scrollTop = m.scrollHeight; }
-  if (n === 'reels') { const r = $('#reels'); if (mesma && rolReels != null) r.scrollTop = rolReels; else $('#reel-' + arg)?.scrollIntoView({ block: 'start' }); }
-  if (mesma) window.scrollTo(0, rolagem); else { window.scrollTo(0, 0); tela.focus({ preventScroll: true }); }
+  if (n === 'reels') { const r = $('#reels'); if (!mesma || !tinhaReel) document.getElementById('reel-' + arg)?.scrollIntoView({ block: 'start' }); else if (!parcial) r.scrollTop = rolReels; }
+  if (parcial) { /* nada saiu do lugar */ } else if (mesma) window.scrollTo(0, rolagem); else { window.scrollTo(0, 0); tela.focus({ preventScroll: true }); }
   if (!mesma && n === 'servicos' && !arg && q.get('buscar')) $('#busca')?.focus();
   render.ultima = location.hash;
   pintarAudio();
+  cuidarVideos();
   if (n === 'pix') esperarPix();
   if (D.pronto && (n === 'feed' || n === 'reels')) registrarEntregas();
   if (D.pronto && n === 'prof' && arg) registrarVisita(arg);
@@ -892,6 +929,11 @@ function alternarLinha(tabela, linha, tem) {
   });
 }
 
+ligarVideos({
+  redesenhar: () => render(),
+  fecharPainel: post => { const tinha = abertos.delete(post); if (tinha) render(); return tinha; },
+  curtir: post => { const p = D.posts.find(x => x.id === post); if (!p?.curtiu) alternarLinha('curtidas', { post, usuario: U?.id }, false); return !!U; }, // dois toques nunca descurtem
+});
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
@@ -921,6 +963,9 @@ document.addEventListener('click', e => {
   else if (d.planoAnuncio) { planoAnuncio = d.planoAnuncio; render(); }
   else if (d.acao === 'anunciar') avisar('Versão de teste: a cobrança ainda não está ligada. A equipe do ServiçosJá coloca o seu anúncio no ar.');
   else if (d.patro) avisar('Este é um exemplo. Aqui entra o site ou o WhatsApp do patrocinador.');
+  else if (d.acao === 'som') trocarSom();
+  else if (d.acao === 'vel-abrir') { player.menu = !player.menu; render(); }
+  else if (d.vel) trocarVelocidade(Number(d.vel));
   else if (d.acao === 'voltar') history.length > 1 ? history.back() : (location.hash = '#feed');
   else if (d.acao === 'orc-abrir') { orcAberto = !orcAberto; render(); }
   else if (d.acao === 'grav-comecar') comecarGravacao();

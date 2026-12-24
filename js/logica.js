@@ -1,5 +1,11 @@
 // Regras do app, sem DOM: roda no navegador e no `node --test`.
 
+// Dois toques no vídeo: terço da esquerda volta, meio curte, terço da direita adianta.
+export const zonaDoToque = (x, largura) => x < largura / 3 ? 'voltar' : x > largura * 2 / 3 ? 'adiantar' : 'curtir';
+// Pula s segundos sem sair do vídeo (para um pouco antes do fim: no fim ele recomeçaria sozinho).
+export const pularPara = (agora, s, duracao) => Math.max(0, Math.min(agora + s, duracao - 0.05));
+export const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
 export function distanciaKm(bairros, a, b) {
   const [x1, y1] = bairros[a] ?? [0, 0];
   const [x2, y2] = bairros[b] ?? [0, 0];
