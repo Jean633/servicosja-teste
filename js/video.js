@@ -8,7 +8,7 @@ export const VELOCIDADES = [[0.5, 'Câmera lenta'], [1, 'Normal'], [1.5, 'Rápid
 
 let app; // { curtir(post), redesenhar(), fecharPainel(post) -> true se havia algo aberto por cima do vídeo }
 let atual = null; // o único vídeo que pode tocar
-const vista = new WeakMap(); // vídeo -> quanto dele aparece na tela (0 a 1)
+const vista = new WeakMap(); // vídeo -> quanto aparece na tela (0 a 1)
 const emTelaCheia = v => !!v.closest('.reel');
 
 function tocar(v) {
@@ -35,7 +35,9 @@ function escolher() {
   }
   if (melhor?.paused && !('parado' in melhor.parentElement.dataset)) tocar(melhor);
 }
-const olheiro = new IntersectionObserver(es => { es.forEach(e => vista.set(e.target, e.intersectionRatio)); escolher(); }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+// Vídeo em pé é mais alto que a tela do feed: metade dele pode nunca caber, então vale também quanto da tela ele ocupa.
+const quanto = e => Math.max(e.intersectionRatio, Math.min(1, e.intersectionRect.height / (innerHeight * 0.7)));
+const olheiro =new IntersectionObserver(es => { es.forEach(e => vista.set(e.target, quanto(e))); escolher(); }, { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] });
 
 // Chamado depois de cada desenho; observar de novo o mesmo vídeo não faz nada.
 export function cuidarVideos() {
