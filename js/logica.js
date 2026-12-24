@@ -66,6 +66,25 @@ export function rodaDeStories(stories, vistos) {
     .sort((a, b) => b.novo - a.novo);
 }
 
+// ---------- corte da foto (story, publicação, capa e foto de perfil) ----------
+// c = { fl, fa: foto; ql, qa: quadro na tela; base: escala em que a foto cabe (ou, com "cheio", enche o quadro); zoom: 1 a max; x, y: quanto o meio da foto saiu do meio do quadro }.
+export function corteInicial(fl, fa, ql, qa, cheio = false) {
+  const cabe = Math.min(ql / fl, qa / fa), enche = Math.max(ql / fl, qa / fa), base = cheio ? enche : cabe;
+  return { fl, fa, ql, qa, base, max: 4 * enche / base, zoom: 1, x: 0, y: 0 };
+}
+// (px, py): o ponto que fica parado enquanto aproxima (entre os dois dedos), contado do meio do quadro. A foto não sai do quadro.
+export function moverCorte(c, { zoom = c.zoom, dx = 0, dy = 0, px = 0, py = 0 }) {
+  const z = Math.min(c.max, Math.max(1, zoom)), k = z / c.zoom;
+  const preso = (v, foto, quadro) => { const sobra = Math.max(0, (foto * c.base * z - quadro) / 2); return Math.min(sobra, Math.max(-sobra, v)) + 0; }; // + 0 tira o -0
+  return { ...c, zoom: z, x: preso(px - (px - c.x) * k + dx, c.fl, c.ql), y: preso(py - (py - c.y) * k + dy, c.fa, c.qa) };
+}
+// O pedaço da foto que está no quadro, em pontos da foto; null = a pessoa não mexeu, a foto vai inteira.
+export function areaDoCorte(c) {
+  if (c.zoom === 1 && !c.x && !c.y) return null;
+  const s = c.base * c.zoom, l = Math.min(c.fl, c.ql / s), a = Math.min(c.fa, c.qa / s);
+  return { x: Math.min(c.fl - l, Math.max(0, c.fl / 2 - c.x / s - l / 2)), y: Math.min(c.fa - a, Math.max(0, c.fa / 2 - c.y / s - a / 2)), l, a };
+}
+
 export const linkWhatsapp = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
 
 // Markdown simples dos termos (## título, parágrafo, "- " lista, **negrito**) em HTML, com o texto escapado antes.

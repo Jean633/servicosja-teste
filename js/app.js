@@ -1,11 +1,12 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS } from './dados.js';
 import { pesoDestaque, sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2, voltaDaSenha, pedirSenha, trocarSenha, apagarConta } from './conta.js';
-import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR } from './config.js';
+import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR, QUEM_VIU_STORY } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVelocidade } from './video.js';
 import { ligarGestos } from './gestos.js';
 import { ligarStories, cuidarStories } from './stories.js';
+import { ligarCorte } from './corte.js';
 import { estadoDoAviso, ligarAviso, desligarAviso, renovarAviso, avisarNoCelular, ouvirAviso } from './aviso.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
@@ -31,7 +32,7 @@ const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // Posts vêm aos poucos (posts_pagina, em supabase/fase5-rede-social-24-12.sql) e trazem as pessoas que aparecem neles.
 // shortcut: perfis (para a busca), avaliações e seguidores ainda vêm de uma vez; o Supabase devolve até 1.000 linhas de cada, depois disso paginar.
 const D = { pessoas: new Map(), posts: new Map(), listas: new Map(), nov: { comentarios: [], curtidas: [], posts: new Map() }, escondidos: new Set(), bloqueados: null,
-  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), meusComs: null, buscas: null, pronto: false, sessaoLida: false };
+  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), storyMarcado: new Set(), storyCurti: new Set(), vistas: new Map(), meusComs: null, buscas: null, pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
@@ -98,15 +99,15 @@ async function assinar(balde, paths, mapa) {
 // Trocou de conta na mesma aba: nada de quem saiu fica na memória, nem aparece enquanto o banco responde (achado do Codex 24/12).
 function esquecerOutraConta() {
   if (dono === U?.id) return;
-  dono = U?.id; assinado = 0; limparPainel();
-  [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl, D.storyUrl].forEach(x => x.clear());
+  dono = U?.id; assinado = 0; limparPainel(); lerVistos();
+  [D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl, D.storyUrl, D.storyMarcado, D.storyCurti, D.vistas].forEach(x => x.clear());
   Object.assign(D, { msgs: [], agenda: [], avisos: [], stories: [], salvos: new Set(), bloqueados: null, meusComs: null, buscas: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
 }
 async function recarregar(ordemNova) {
   esquecerOutraConta(); const quem = dono;
   if (Date.now() - assinado > 20 * 3600e3) { assinado = Date.now(); D.audioUrl.clear(); D.midiaUrl.clear(); }
   const [n, arg] = rotaAtual();
-  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, com, bus, ...lis] = await Promise.all([
+  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, cur, vis, com, bus, ...lis] = await Promise.all([
     lerPerfis(),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
@@ -119,6 +120,8 @@ async function recarregar(ordemNova) {
     U ? sb.rpc('novidades') : { data: { comentarios: [], curtidas: [], posts: [], pessoas: [] } },
     U && n === 'config' && arg === 'bloqueados' ? sb.rpc('meus_bloqueios') : { data: null },
     U ? sb.rpc('stories_agora') : { data: [] },
+    U && QUEM_VIU_STORY ? sb.from('stories_vistos').select('story').eq('usuario', U.id).eq('curtiu', true) : { data: [] },
+    U && QUEM_VIU_STORY && n === 'story' && arg === U.id ? sb.rpc('quem_viu') : { data: null },
     U && ['perfil', 'comentarios'].includes(n) ? sb.rpc('meus_comentarios') : { data: null },
     U && ['perfil', 'historico'].includes(n) ? sb.from('buscas').select('id,termo').order('criado', { ascending: false }) : { data: null },
     ...listasDaTela().map(ch => lerLista(ch, { nova: ordemNova || (D.listas.get(ch)?.velha && window.scrollY < 100) })),
@@ -132,7 +135,7 @@ async function recarregar(ordemNova) {
     if (D.posts.get(arg)?.tipo === 'video') D.listas.get('videos').ids.unshift(arg);
   }
   D.avaliacoes = av.data; D.pessoas = new Map();
-  guardarPessoas([...lis.flatMap(r => r.data.pessoas), ...nov.data.pessoas, ...(com.data?.pessoas || []), ...pe.data]);
+  guardarPessoas([...lis.flatMap(r => r.data.pessoas), ...nov.data.pessoas, ...(com.data?.pessoas || []), ...(vis.data?.pessoas || []), ...pe.data]);
   D.nov = { comentarios: nov.data.comentarios, curtidas: nov.data.curtidas, posts: new Map(nov.data.posts.map(p => [p.id, p])) };
   D.bloqueados = blo.data;
   if (com.data) D.meusComs = { total: com.data.total, lista: com.data.comentarios.filter(c => pessoa(c.dono)) };
@@ -144,6 +147,8 @@ async function recarregar(ordemNova) {
   D.salvos = new Set(sa.data.map(s => s.post));
   D.msgs = me.data.filter(m => pessoa(m.de) && pessoa(m.para));
   if (sto.data) D.stories = sto.data.filter(s => pessoa(s.autor)).map(s => ({ ...s, vence: Date.now() + s.resta * 1000 })); // falhou: fica o que já tinha
+  if (cur.data) D.storyCurti = new Set(cur.data.map(x => x.story));
+  if (vis.data) D.vistas = new Map(vis.data.stories.map(x => [x.story, x.gente.filter(g => pessoa(g.id))]));
   D.agenda = ag.data;
   // Link assinado já pronto: no iPhone o áudio só toca se o play sair direto do toque, sem esperar a rede.
   await Promise.all([assinar('audios', D.msgs.filter(m => m.tipo === 'audio').map(m => m.audio_path), D.audioUrl),
@@ -320,14 +325,17 @@ function telaFeed() {
 }
 
 // ---------- stories de 24 horas (itens 31 e 32) ----------
-// O banco só entrega os que estão no ar e de quem a pessoa enxerga. O que já foi visto fica guardado só neste aparelho.
-const VISTOS = 'servicosja-stories-vistos';
+// O banco só entrega os que estão no ar e de quem a pessoa enxerga. A cor do anel (já visto) fica guardada só neste aparelho.
+const VISTOS = () => `servicosja-stories-vistos-${U?.id}`; // um por conta: outra pessoa no mesmo celular não herda os anéis apagados
 let vistos = new Set();
-try { vistos = new Set(JSON.parse(localStorage.getItem(VISTOS) || '[]')); } catch { /* aba privada: vale até fechar */ }
+function lerVistos() { vistos = new Set(); try { vistos = new Set(JSON.parse(localStorage.getItem(VISTOS()) || '[]')); } catch { /* aba privada: vale até fechar */ } }
 function storyVisto(s) {
+  if (QUEM_VIU_STORY && s.autor !== U.id && !D.storyMarcado.has(s.id)) { // no banco, para quem postou saber; uma vez por story enquanto o app está aberto
+    D.storyMarcado.add(s.id); sb.rpc('ver_story', { p_story: s.id }).then(r => { if (r.error) D.storyMarcado.delete(s.id); });
+  }
   if (vistos.has(s.id)) return;
   vistos = new Set([...D.stories.map(x => x.id).filter(id => vistos.has(id)), s.id]); // esquece os que já saíram do ar
-  try { localStorage.setItem(VISTOS, JSON.stringify([...vistos])); } catch { /* idem */ }
+  try { localStorage.setItem(VISTOS(), JSON.stringify([...vistos])); } catch { /* idem */ }
 }
 const storiesNoAr = () => D.stories.filter(s => s.vence > Date.now());
 const roda = () => rodaDeStories(storiesNoAr(), vistos);
@@ -340,19 +348,25 @@ async function linkDoStory(s) {
   return D.storyUrl.get(s.id);
 }
 const escolherArquivoStory = rotulo => `<input class="sr arquivo-story" type="file" accept="image/*,video/*" aria-label="${rotulo}">`;
+// A foto com o anel que abre os stories da pessoa: na fileira do feed e no perfil.
+const anel = (r, tam, cls = '') => `<a class="bolinha ${r.novo ? 'bolinha-nova' : ''} ${cls}" href="#story/${esc(r.autor)}" aria-label="${r.autor === U.id ? 'Ver seu story' : `Story de ${esc(pessoa(r.autor).nome)}${r.novo ? ', novo' : ', já visto'}`}">${retrato(pessoa(r.autor), tam)}</a>`;
 function faixaStories() {
   const todos = roda(), meu = todos.find(r => r.autor === U?.id);
-  const bolinha = (r, nome) => `<a class="bolinha ${r.novo ? 'bolinha-nova' : ''}" href="#story/${esc(r.autor)}" aria-label="${r.autor === U.id ? 'Ver seu story' : `Story de ${esc(pessoa(r.autor).nome)}${r.novo ? ', novo' : ', já visto'}`}">${retrato(pessoa(r.autor), 54)}</a><span class="bolinha-nome" aria-hidden="true">${nome}</span>`;
+  const bolinha = (r, nome) => `${anel(r, 54)}<span class="bolinha-nome" aria-hidden="true">${nome}</span>`;
   const seu = meu ? `<li>${bolinha(meu, 'Seu story')}<label class="bolinha-mais">${ic('plus')}${escolherArquivoStory('Postar outro story')}</label></li>`
     : `<li>${U && !U.semPerfil ? `<label class="bolinha bolinha-vazia">${ic('plus')}${escolherArquivoStory('Postar seu story')}</label>` : `<button type="button" class="bolinha bolinha-vazia" data-acao="story-entrar" aria-label="Postar seu story">${ic('plus')}</button>`}<span class="bolinha-nome" aria-hidden="true">Seu story</span></li>`;
   return `<ul class="stories" aria-label="Stories">${seu}${todos.filter(r => r !== meu).map(r => `<li>${bolinha(r, esc(pessoa(r.autor).nome.split(' ')[0]))}</li>`).join('')}</ul>`;
 }
-let antesDoStory = '#feed'; // Fechar volta para a tela de onde o story abriu (feed ou conversa)
-// Quem foi tocado primeiro e, em seguida, quem vem depois dele na fileira. O próprio story e o aberto pelo chat tocam sozinhos.
+let antesDoStory = '#feed'; // Fechar volta para a tela de onde o story abriu (feed, conversa ou perfil)
+let storyDeDentro = false, fechandoStory = false; // aberto a partir de outra tela do app; já mandou voltar
+// Volta de verdade no histórico: trocar o endereço deixava a mesma tela duas vezes, e o Voltar do perfil pedia dois toques.
+function fecharStory() { if (fechandoStory) return; fechandoStory = true; storyDeDentro ? history.back() : location.replace('#feed'); }
+// Quem foi tocado primeiro e, em seguida, quem vem depois dele na fileira. O próprio story e o aberto pelo chat ou pelo perfil tocam sozinhos.
 function filaDeStories(autor, id) {
   const todos = roda(), n = todos.findIndex(r => r.autor === autor); if (n < 0) return [];
   const um = id && todos[n].itens.findIndex(s => s.id === id);
   if (id) return um < 0 ? [] : [{ ...todos[n], comeco: um }];
+  if (autor !== U.id && /^#(prof\/|perfil)/.test(antesDoStory)) return [todos[n]];
   return autor === U.id ? [{ ...todos[n], comeco: 0 }] : todos.slice(n).filter(r => r.autor !== U.id);
 }
 function telaStory(autor) {
@@ -371,29 +385,66 @@ function quadroStory(itens, i) {
         ${s.tipo === 'video' ? `<button type="button" class="story-bt" data-som="${player.som ? 'ligado' : 'desligado'}" aria-label="${player.som ? 'Tirar som' : 'Ligar som'}">${ic('volume-2')}${ic('volume-x')}</button>` : ''}
         ${meu ? '' : `<button type="button" class="story-bt" data-menu-story="${esc(s.id)}" aria-haspopup="dialog" aria-label="Mais opções do story">${ic('ellipsis-vertical')}</button>`}
         <button type="button" class="story-bt" data-acao="fechar-story" aria-label="Fechar">${ic('x')}</button></div></div>
-    <div class="story-pe">${meu ? `<p>Sai do ar às ${esc(horaDe(s.vence))}</p><button type="button" class="btn btn-mini story-apagar" data-apagar-story="${esc(s.id)}">${ic('trash-2')}Apagar</button>`
-      : `<form id="form-story" class="story-form" data-story="${esc(s.id)}" data-para="${esc(s.autor)}"><label class="sr" for="resposta-story">Responder a ${nome}</label><input id="resposta-story" name="texto" autocomplete="off" maxlength="2000" enterkeyhint="send" placeholder="Responder a ${nome}…"><button class="btn btn-redondo" type="submit" aria-label="Enviar resposta">${ic('send')}</button></form>`}</div>`;
+    <div class="story-pe">${meu ? `${QUEM_VIU_STORY ? `<button type="button" class="story-vistas" data-vistas="${esc(s.id)}" aria-haspopup="dialog">${resumoVistas(s.id)}</button>` : ''}<p>Sai do ar às ${esc(horaDe(s.vence))}</p><button type="button" class="btn btn-mini story-apagar" data-apagar-story="${esc(s.id)}">${ic('trash-2')}Apagar</button>`
+      : `<form id="form-story" class="story-form" data-story="${esc(s.id)}" data-para="${esc(s.autor)}"><label class="sr" for="resposta-story">Responder a ${nome}</label><input id="resposta-story" name="texto" autocomplete="off" maxlength="2000" enterkeyhint="send" placeholder="Responder a ${nome}…"><button class="btn btn-redondo" type="submit" aria-label="Enviar resposta">${ic('send')}</button></form>
+        ${QUEM_VIU_STORY ? `<button type="button" class="story-bt story-curtir" data-curtir-story="${esc(s.id)}" aria-pressed="${D.storyCurti.has(s.id)}" aria-label="Curtir o story de ${nome}">${ic('heart')}${ic('heart-cheio')}</button>` : ''}`}</div>`;
 }
-ligarStories({ fila: filaDeStories, quadro: quadroStory, link: linkDoStory, visto: storyVisto, noAr: s => storiesNoAr().some(x => x.id === s.id), fechar: () => location.replace(antesDoStory) });
+// Quem viu, curtiu e comentou: o banco só entrega a quem postou (supabase/fase8-stories-parceira-24-12.sql).
+const contaVistas = gente => [['eye', gente.filter(g => g.viu).length, 'visualização', 'visualizações'], ['heart', gente.filter(g => g.curtiu).length, 'curtida', 'curtidas'],
+  ['message-circle', gente.reduce((n, g) => n + g.textos.length, 0), 'comentário', 'comentários']];
+function resumoVistas(id) {
+  const gente = D.vistas.get(id);
+  if (!gente?.length) return `${ic('eye')}<span>${gente ? 'Ninguém viu ainda' : 'Carregando quem viu…'}</span>`;
+  return `<span class="vistas-rostos" aria-hidden="true">${gente.slice(0, 3).map(g => retrato(pessoa(g.id), 30)).join('')}</span>${contaVistas(gente).map(([i, n, um, varios]) => `<span class="vistas-n">${ic(i)}${n}<span class="sr"> ${n === 1 ? um : varios}</span></span>`).join('')}${ic('chevron-right', 'vistas-seta')}`;
+}
+function listaVistas(id) {
+  const gente = D.vistas.get(id);
+  if (!gente?.length) return `<p class="folha-txt">${gente ? 'Ninguém viu ainda. Quem abrir o seu story aparece aqui.' : 'Carregando…'}</p>`;
+  return `<ul class="vistas-conta">${contaVistas(gente).map(([i, n, um, varios]) => `<li>${ic(i)}<strong>${n}</strong> ${n === 1 ? um : varios}</li>`).join('')}</ul>
+    <ul class="vistas-lista">${gente.map(g => { const p = pessoa(g.id); return `<li><a href="#prof/${esc(g.id)}">${retrato(p, 44)}<span class="vistas-quem"><strong>${esc(p.nome)}</strong>${g.textos.map(t => `<span>${esc(t)}</span>`).join('')}</span>${g.curtiu ? `<span class="vistas-curtiu" role="img" aria-label="Curtiu">${ic('heart-cheio')}</span>` : ''}</a></li>`; }).join('')}</ul>
+    <p class="folha-txt">Só você vê esta lista. Os comentários também estão no chat.</p>`;
+}
+// O coração muda no toque. Tocou de novo antes de o banco responder: no fim vale o último toque.
+async function curtirStory(b) {
+  const id = b.dataset.curtirStory, cheio = () => b.getAttribute('aria-pressed') === 'true', antes = cheio();
+  b.setAttribute('aria-pressed', !antes);
+  if (b.gravando) return;
+  b.gravando = true;
+  let gravou = antes;
+  while (cheio() !== gravou) {
+    const quer = cheio(), { data, error } = await sb.rpc('ver_story', { p_story: id, p_curtiu: quer });
+    if (error || !data) { b.setAttribute('aria-pressed', gravou); avisar(error ? traduz(error) : 'Este story não está mais no ar.'); break; }
+    gravou = quer; D.storyCurti[quer ? 'add' : 'delete'](id);
+  }
+  b.gravando = false; atualizar();
+}
+// O story aberto não é redesenhado: quando o banco responde, só estes dois pedaços mudam, e só se o texto mudou, para não perder o toque.
+function pintarVistas() {
+  for (const [el, html] of [[$('.story-vistas'), resumoVistas], [$('#quem-viu'), listaVistas]]) {
+    const novo = el && html(el.dataset.vistas); if (el && el.pintado !== novo) { el.innerHTML = novo; el.pintado = novo; }
+  }
+}
+ligarStories({ fila: filaDeStories, quadro: quadroStory, link: linkDoStory, visto: storyVisto, noAr: s => storiesNoAr().some(x => x.id === s.id), fechar: fecharStory });
 // A pessoa vê a foto ou o vídeo antes de postar.
 const STORY_SEG = 60;
 function escolherStory(f) {
   if (!comConta()) return;
   if (!/^(image|video)\//.test(f.type)) return avisar('Escolha uma foto ou um vídeo.');
   if (f.size > LIMITE_ARQUIVO) return avisar('Arquivo grande demais: até 20 MB.');
-  const url = URL.createObjectURL(f); anexo = { f, url };
-  abrirFolha('Seu story', `${previaAnexo(f, url)}<p class="folha-txt">Quem tem conta no ServiçosJá vê por 24 horas. Depois some sozinho.</p>
+  const url = URL.createObjectURL(f), foto = f.type.startsWith('image/'); anexo = { f, url };
+  abrirFolha('Seu story', `${foto ? quadroDeCorte(url, 'story') : previaAnexo(f, url)}<p class="folha-txt">Quem tem conta no ServiçosJá vê por 24 horas. Depois some sozinho.</p>
     <button type="button" class="btn btn-grande" data-acao="postar-story">${ic('circle-plus')}Postar story</button>`);
+  if (foto) anexo.corte = cortarNaFolha(false);
 }
 async function postarStory() {
   const a = anexo, v = $('#folha video'); if (!a) return;
   if (v && !v.duration) await new Promise(r => { v.onloadedmetadata = v.onerror = r; setTimeout(r, 5000); v.load(); }); // o iPhone pode ainda não ter lido
   if (a !== anexo) return; // fechou a prévia enquanto lia
-  const dur = v?.duration; fecharFolha();
+  const dur = v?.duration, area = a.corte?.area(); fecharFolha();
   if (v && !Number.isFinite(dur)) return avisar('Não deu para ler este vídeo. Escolha outro.');
   if (dur > STORY_SEG + 1) return avisar(`O vídeo do story vai até ${STORY_SEG} segundos. Este tem ${Math.round(dur)}.`);
   avisar('Enviando…');
-  const video = a.f.type.startsWith('video/'), arq = video ? a.f : await reduzirFoto(a.f, 1600).catch(() => a.f), balde = sb.storage.from('stories');
+  const video = a.f.type.startsWith('video/'), arq = video ? a.f : await fotoPronta(a.f, 1600, area), balde = sb.storage.from('stories'); if (!arq) return;
   const path = `${U.id}/${Date.now()}.${extensao(arq)}`, up = await balde.upload(path, arq, { contentType: arq.type, cacheControl: '60' });
   if (up.error) return avisar('Não deu para enviar. Confira a internet.');
   const { error } = await sb.from('stories').insert({ tipo: video ? 'video' : 'foto', midia_path: path });
@@ -546,9 +597,10 @@ function buscar(txt) {
 
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------
 function perfilTopo(p, { capa, botao, numeros, local, nota, meu }) {
+  const story = U && roda().find(r => r.autor === p.id); // com story no ar, a foto ganha o anel do feed e abre o story
   return `<section class="perfil"><div class="perfil-capa">${capa ? midiaHtml(capa, 900) : ''}<div class="perfil-topo"><button class="perfil-voltar" data-acao="voltar">Voltar</button><button type="button" class="perfil-voltar perfil-ic" data-compartilhar="prof/${esc(p.id)}" aria-haspopup="dialog" aria-label="Compartilhar perfil">${ic('share-2')}</button>
     ${meu ? `<a class="perfil-voltar" href="#config">${ic('settings')}Configurações</a>` : `<button type="button" class="perfil-voltar perfil-ic" data-menu-pessoa="${esc(p.id)}" aria-haspopup="dialog" aria-label="Mais opções do perfil">${ic('ellipsis-vertical')}</button>`}</div>${meu ? `<label class="perfil-foto-bt perfil-capa-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-capa" accept="image/*" aria-label="Trocar a capa"></label>` : ''}</div>
-    <div class="perfil-corpo">${meu ? '' : botaoSeguir(p.id)}<span class="perfil-foto">${retrato(p, 112)}${meu ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
+    <div class="perfil-corpo">${meu ? '' : botaoSeguir(p.id)}<span class="perfil-foto">${story ? anel(story, 100, 'bolinha-perfil') : retrato(p, 112)}${meu ? `<label class="perfil-foto-bt">${ic('camera')}<input class="sr" type="file" id="arquivo-foto" accept="image/*" aria-label="${p.foto ? 'Trocar' : 'Pôr'} foto de perfil"></label>` : ''}</span>
       <h1>${esc(p.nome)} ${selo(p)}</h1>${p.oficio ? `<p class="perfil-oficio">${esc(p.oficio)}</p>` : ''}
       ${nota || ''}<p class="perfil-local">${local}</p>${botao}
       ${numeros ? `<dl class="numeros">${numeros.map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl>` : ''}</div></section>`;
@@ -847,8 +899,8 @@ const pagamentoAvulso = (valor, oQue) => PIX_LIGADO
   : `<p class="nota-pag">Vai custar ${centavos(valor)} por Pix. A cobrança ainda não está ligada nesta versão de teste, então por enquanto não dá para publicar.</p>`;
 let arquivoPub = null, previaPub = null; // arquivo escolhido na Nova Publicação
 const MAX_FOTOS = 10, LIMITE_ARQUIVO = 20 * 1024 * 1024;
-let fotosPub = []; // [{ f, url }]: as fotos do post, na ordem em que vão aparecer
-const soltarFotos = () => { fotosPub.forEach(x => URL.revokeObjectURL(x.url)); fotosPub = []; };
+let fotosPub = []; // [{ f, url, corte }]: as fotos do post, na ordem em que vão aparecer; corte = { f, url } da cortada (f fica inteira, para cortar de novo)
+const soltarFoto = x => [x, x.corte].forEach(y => y && URL.revokeObjectURL(y.url)), soltarFotos = () => { fotosPub.forEach(soltarFoto); fotosPub = []; };
 const opIcone = (i, cor) => `<span class="op-ic op-${cor}">${ic(i)}</span>`;
 function telaPublicar(tipo) {
   if (!U) return precisaEntrar('O que você quer publicar?', 'Entre na sua conta de profissional para publicar.');
@@ -881,7 +933,7 @@ function telaPublicar(tipo) {
       <div class="pub-linha"><small id="conta-legenda">0/1000 caracteres</small></div></div>
     <div class="pub-galeria"><div class="pub-linha"><h2>${id === 'video' ? 'Vídeo' : fotosPub.length > 1 ? `${fotosPub.length} fotos` : 'Fotos'}</h2>${fotosPub.length < MAX_FOTOS ? `<label class="btn btn-mini">${ic(id === 'video' ? 'video' : 'image')}${id === 'video' ? 'Escolher vídeo' : fotosPub.length ? 'Adicionar' : 'Escolher fotos'}<input class="sr" type="file" id="arquivo-pub" accept="${id === 'video' ? 'video/*' : 'image/*'}" ${id === 'video' ? '' : 'multiple'}></label>` : ''}</div>
       ${id === 'video' ? (previaPub ? `<div class="post-midia"><video src="${previaPub}" muted playsinline controls></video></div>` : '<p class="vazio">Escolha um vídeo de até 20 MB do seu celular.</p>')
-        : fotosPub.length ? `<ol class="previas">${fotosPub.map((x, i) => `<li><img src="${x.url}" alt="Foto ${i + 1}"><span class="carrossel-conta">${i + 1}</span><button type="button" class="previa-tirar" data-tirar-foto="${i}" aria-label="Tirar a foto ${i + 1}">${ic('x')}</button></li>`).join('')}</ol>`
+        : fotosPub.length ? `<ol class="previas">${fotosPub.map((x, i) => `<li><img src="${(x.corte || x).url}" alt="Foto ${i + 1}${x.corte ? ', cortada' : ''}"><span class="carrossel-conta">${i + 1}</span><button type="button" class="previa-tirar" data-tirar-foto="${i}" aria-label="Tirar a foto ${i + 1}">${ic('x')}</button><button type="button" class="previa-tirar previa-cortar" data-cortar-foto="${i}" aria-haspopup="dialog" aria-label="Cortar a foto ${i + 1}">${ic('scissors')}</button></li>`).join('')}</ol><p class="nota-pag">Toque na tesoura para escolher o pedaço que aparece.</p>`
         : `<p class="vazio">Escolha até ${MAX_FOTOS} fotos do seu celular. Com mais de uma, quem vê passa para o lado.</p>`}
       <p class="nota-pag">Assinante ${NOME_PLANO[U.plano]}: aparece no feed de todo mundo.</p></div></form>`;
 }
@@ -1246,6 +1298,33 @@ function abrirFolha(titulo, corpo) {
 const fecharFolha = () => { if (folha.open) folha.close(); };
 folha.addEventListener('close', () => { if (folha.open) return; /* o evento chega depois: outra folha já abriu */ folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
 folha.addEventListener('click', e => { if (e.target === folha) fecharFolha(); }); // tocou fora
+// ---------- corte da foto: o mesmo quadro no story, na publicação, na capa e na foto de perfil ----------
+// tipo dá a forma do quadro (app.css, .corte-<tipo>), que é a forma em que a foto aparece depois.
+const quadroDeCorte = (url, tipo, embaixo = '') => `<div class="corte-palco corte-${tipo}"><div class="corte" tabindex="0" role="group" aria-label="Foto no quadro. As setas do teclado movem a foto."><img src="${url}" alt="Foto escolhida" draggable="false"></div>${embaixo}</div>
+  <label class="corte-zoom"><span>Arraste a foto e aproxime com dois dedos</span><input type="range" min="1" max="4" step="0.01" value="1" aria-label="Aproximar a foto"></label>`;
+function cortarNaFolha(cheio) {
+  // Formato que este navegador não abre: ninguém postaria sem ver o que vai ao ar.
+  $('#folha .corte img').addEventListener('error', () => { fecharFolha(); avisar('Não deu para abrir esta foto. Escolha outra.'); });
+  return ligarCorte($('#folha .corte'), $('#folha .corte-zoom input'), cheio);
+}
+// usar(area): o que fazer com o pedaço escolhido (null = a pessoa não mexeu).
+function abrirCorte(f, tipo, { titulo, botao, embaixo, usar }) {
+  const url = URL.createObjectURL(f); anexo = { f, url, usar };
+  abrirFolha(titulo, `${quadroDeCorte(url, tipo, embaixo)}<button type="button" class="btn btn-grande" data-acao="usar-corte">${ic('check')}${botao}</button>`);
+  anexo.corte = cortarNaFolha(true);
+}
+const cortarFotoDoPost = x => abrirCorte(x.f, 'post', { titulo: 'Cortar a foto', botao: 'Usar assim', usar: async area => {
+  const f = area && await fotoPronta(x.f, 1600, area); if (area && !f) return;
+  if (x.corte) URL.revokeObjectURL(x.corte.url);
+  x.corte = f && { f, url: URL.createObjectURL(f) }; render();
+} });
+// Mostra a capa (ou a foto redonda) como fica no perfil antes de salvar.
+function escolherDoPerfil(f, qual) {
+  if (!f.type.startsWith('image/')) return avisar('Escolha uma foto.');
+  const me = eu(), usar = area => enviarFoto(f, qual, area);
+  abrirCorte(f, qual, qual === 'foto' ? { titulo: 'Foto de perfil', botao: 'Salvar foto', usar } : { titulo: 'Capa do perfil', botao: 'Salvar capa', usar,
+    embaixo: `<div class="corte-perfil">${retrato(me, 102)}<strong>${esc(me.nome)}</strong><small>É assim que a capa aparece no seu perfil.</small></div>` });
+}
 const opcoes = linhas => `<ul class="folha-opcoes">${linhas.map(([icone, nome, dados, perigo]) => `<li><button type="button" class="${perigo ? 'perigo' : ''}" ${dados}>${ic(icone)}${nome}</button></li>`).join('')}</ul>`;
 const primeiroNome = id => esc(pessoa(id)?.nome.split(' ')[0] || 'esta pessoa');
 function menuPost(p) {
@@ -1328,6 +1407,7 @@ function render() {
   if (n !== 'reels') veioDe = location.hash || '#feed';
   if (n !== 'reels' && n !== 'post') antesDoPost = location.hash || '#feed';
   if (n !== 'story') antesDoStory = location.hash || '#feed';
+  else if (render.ultima !== location.hash) { storyDeDentro = !!render.ultima; fechandoStory = false; }
   document.body.dataset.tela = n;
   const tela = $('#tela');
   const mesma = render.ultima === location.hash;
@@ -1366,7 +1446,7 @@ function render() {
   render.ultima = location.hash;
   pintarAudio();
   cuidarVideos();
-  cuidarStories(arg, q.get('s'));
+  cuidarStories(arg, q.get('s')); pintarVistas();
   if (n === 'pix') esperarPix();
   olheiroFim.disconnect(); tela.querySelectorAll('.mais, .reels-mais .reel:nth-last-child(-n+2)').forEach(x => olheiroFim.observe(x));
   if (D.pronto && (n === 'feed' || n === 'reels')) registrarEntregas();
@@ -1409,7 +1489,9 @@ document.addEventListener('click', e => {
   else if (d.menuPost) { const p = D.posts.get(d.menuPost); if (p) menuPost(p); }
   else if (d.menuPessoa) menuPessoa(d.menuPessoa);
   else if (d.menuStory) { const s = D.stories.find(x => x.id === d.menuStory); if (s) menuStory(s); }
-  else if (d.acao === 'fechar-story') location.replace(antesDoStory);
+  else if (d.acao === 'fechar-story') fecharStory();
+  else if (d.curtirStory) curtirStory(b);
+  else if (d.vistas) { abrirFolha('Quem viu seu story', `<div id="quem-viu" data-vistas="${esc(d.vistas)}">${listaVistas(d.vistas)}</div>`); atualizar(); }
   else if (d.acao === 'story-entrar') comConta();
   else if (d.acao === 'postar-story') umPorVez(postarStory);
   else if (d.apagarStory) umPorVez(async () => {
@@ -1457,7 +1539,9 @@ document.addEventListener('click', e => {
   });
   else if (d.desbloquear) umPorVez(() => mudou(sb.from('bloqueios').delete().eq('bloqueado', d.desbloquear), 'Desbloqueado. Vocês voltam a se ver.'));
   else if (d.verFoto) abrirFolha('Foto', `<div class="folha-foto"><img src="${esc(D.midiaUrl.get(d.verFoto) || '')}" alt="Foto da conversa, em tamanho grande"></div>`);
-  else if (d.tirarFoto) { const [x] = fotosPub.splice(Number(d.tirarFoto), 1); if (x) URL.revokeObjectURL(x.url); render(); }
+  else if (d.tirarFoto) { const [x] = fotosPub.splice(Number(d.tirarFoto), 1); if (x) soltarFoto(x); render(); }
+  else if (d.cortarFoto) cortarFotoDoPost(fotosPub[d.cortarFoto]);
+  else if (d.acao === 'usar-corte') umPorVez(() => { const a = anexo, area = a.corte.area(); fecharFolha(); return a.usar(area); });
   else if (d.acao === 'fechar-folha') setTimeout(fecharFolha); // depois do clique: o link do WhatsApp precisa existir até abrir
   else if (d.acao === 'mandar-anexo') umPorVez(mandarAnexo);
   else if (d.acao === 'mais') carregarMais();
@@ -1511,21 +1595,22 @@ document.addEventListener('input', e => {
   if (e.target.name === 'papel') { papelCadastro = e.target.value; render(); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'busca') { guardarBusca(e.target.value); e.target.blur(); } }); // fecha o teclado e mostra os resultados
-// Foto de perfil: reduzida no aparelho a 512 px (a foto do celular tem MB e aparece em 44 a 112 px).
-function reduzirFoto(f, lado = 512) {
+// A foto do celular tem MB: vai reduzida no próprio aparelho, já com o corte (area, de areaDoCorte) quando a pessoa escolheu um.
+function reduzirFoto(f, lado, area) {
   return createImageBitmap(f).then(img => {
-    const k = Math.min(1, lado / Math.max(img.width, img.height)), c = document.createElement('canvas');
-    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const { x, y, l, a } = area || { x: 0, y: 0, l: img.width, a: img.height }, k = Math.min(1, lado / Math.max(l, a)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(l * k)); c.height = Math.max(1, Math.round(a * k));
+    c.getContext('2d').drawImage(img, x, y, l, a, 0, 0, c.width, c.height);
     return new Promise((ok, erro) => c.toBlob(b => b ? ok(b) : erro(new Error('foto')), 'image/jpeg', 0.85));
   });
 }
+// Navegador que não reduz manda a original. Com corte, não: ela mostraria o que a pessoa tirou; avisa e devolve null.
+const fotoPronta = (f, lado, area) => reduzirFoto(f, lado, area).catch(() => area ? (avisar('Não deu para cortar esta foto. Escolha outra.'), null) : f);
 // qual: 'foto' (até 512 px) ou 'capa' (até 1.600). A anterior sai da pasta depois que a nova já vale.
-async function enviarFoto(f, qual = 'foto') {
-  if (!f.type.startsWith('image/')) return avisar('Escolha uma foto.');
+async function enviarFoto(f, qual, area) {
   avisar('Enviando foto…');
   const capa = qual === 'capa', coluna = capa ? 'capa_url' : 'foto_url', antiga = midiaSegura(U[coluna]);
-  const blob = await reduzirFoto(f, capa ? 1600 : 512).catch(() => f); // navegador que não reduz manda a original
+  const blob = await fotoPronta(f, capa ? 1600 : 512, area); if (!blob) return;
   if (blob.size > 5 * 1024 * 1024) return avisar('Foto grande demais: até 5 MB.');
   const path = `${U.id}/${capa ? 'capa' : 'perfil'}-${Date.now()}.${blob.type === 'image/jpeg' ? 'jpg' : (f.name.split('.').pop() || 'img').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5)}`;
   const up = await sb.storage.from('fotos').upload(path, blob, { contentType: blob.type });
@@ -1546,8 +1631,8 @@ document.addEventListener('change', e => {
     if (cabem.length < novas.length) avisar(fotosPub.length >= MAX_FOTOS ? `Cabem até ${MAX_FOTOS} fotos: as outras ficaram de fora.` : 'Foto grande demais ficou de fora: até 20 MB.');
     return;
   }
-  if (e.target.id === 'arquivo-capa') { const f = e.target.files?.[0]; e.target.value = ''; if (f) umPorVez(() => enviarFoto(f, 'capa')); return; }
-  if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) umPorVez(() => enviarFoto(f)); return; }
+  if (e.target.id === 'arquivo-capa') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherDoPerfil(f, 'capa'); return; }
+  if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherDoPerfil(f, 'foto'); return; }
   if (e.target.id !== 'arquivo-pub') return;
   const f = e.target.files?.[0]; if (!f) return;
   if (f.size > LIMITE_ARQUIVO) { e.target.value = ''; return avisar('Arquivo grande demais: até 20 MB.'); }
@@ -1667,7 +1752,7 @@ document.addEventListener('submit', e => {
         await gerarPix({ produto: 'notificacao', dados: { texto: t(v.texto), foto_url: m?.url ?? null } });
       } else {
         if (!t(v.texto)) return avisar('Escreva uma legenda para sua publicação.');
-        const video = tipo === 'video', arqs = video ? [arquivoPub].filter(Boolean) : fotosPub.map(x => x.f);
+        const video = tipo === 'video', arqs = video ? [arquivoPub].filter(Boolean) : fotosPub.map(x => (x.corte || x).f);
         if (!arqs.length) return avisar(`Escolha ${video ? 'o vídeo' : 'a foto'}.`);
         const urls = []; // uma por vez, na ordem; a foto do celular tem MB e aparece com até 1.600 px
         for (const a of arqs) { const m = await subirMidia(video ? a : await reduzirFoto(a, 1600).catch(() => a)); if (!m) { apagarFotos(urls); return; } urls.push(m.url); }

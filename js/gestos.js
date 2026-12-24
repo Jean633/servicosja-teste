@@ -65,7 +65,7 @@ export function ligarGestos(acoes) {
       if (puxando) soltarFeed(false);
       const caixa = a.target.closest?.('[data-foto]') || b.target.closest?.('[data-foto]');
       if (caixa && e.touches.length === 2) comecarPinca(caixa, e.touches);
-    } else if (document.querySelector('.puxar') && window.scrollY <= 0 && document.body.dataset.puxar !== 'atualizando') puxando = { x: a.clientX, y: a.clientY };
+    } else if (!a.target.closest?.('.folha') && document.querySelector('.puxar') && window.scrollY <= 0 && document.body.dataset.puxar !== 'atualizando') puxando = { x: a.clientX, y: a.clientY };
   }, { passive: true });
   document.addEventListener('touchmove', e => {
     if (pinca) {
