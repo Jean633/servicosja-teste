@@ -959,7 +959,7 @@ body[data-tela="story"] .menu { display: none; }
 .corte:active { cursor: grabbing; }
 .corte img { position: absolute; top: 50%; left: 50%; max-width: none; transform: translate(-50%, -50%); pointer-events: none; }
 .corte-story .corte { width: auto; height: min(50dvh, 90dvh - 18rem); min-height: 180px; max-height: none; aspect-ratio: 9 / 16; background: var(--color-noite); }
-.corte-post .corte { width: min(100%, 50dvh); }
+.corte-post .corte { width: min(100%, 50dvh, 90dvh - 15rem); }
 .corte-foto .corte { width: min(70%, 40dvh); border-radius: 50%; }
 .corte-capa .corte { aspect-ratio: 375 / 170; border-radius: var(--radius-md) var(--radius-md) 0 0; }
 /* embaixo da capa, a foto e o nome no lugar em que o perfil mostra */
@@ -969,6 +969,8 @@ body[data-tela="story"] .menu { display: none; }
 .corte-perfil small { color: var(--color-ink-2); font-size: var(--text-sm); }
 .corte-zoom { display: grid; color: var(--color-ink-2); font-size: var(--text-sm); text-align: center; }
 .corte-zoom input { width: 100%; min-height: 44px; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--color-brand); cursor: pointer; }
+.corte-bts { display: flex; gap: var(--space-xs); }
+.corte-bts .btn { flex: 1; padding: 0 var(--space-xs); }
 .previa-cortar { top: auto; bottom: 0; }
 
 .bolinha-perfil { width: 112px; height: 112px; }

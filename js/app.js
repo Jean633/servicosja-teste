@@ -954,7 +954,7 @@ function telaPublicar(tipo) {
       <div class="pub-linha"><small id="conta-legenda">0/1000 caracteres</small></div></div>
     <div class="pub-galeria"><div class="pub-linha"><h2>${id === 'video' ? 'Vídeo' : fotosPub.length > 1 ? `${fotosPub.length} fotos` : 'Fotos'}</h2>${fotosPub.length < MAX_FOTOS ? `<label class="btn btn-mini">${ic(id === 'video' ? 'video' : 'image')}${id === 'video' ? 'Escolher vídeo' : fotosPub.length ? 'Adicionar' : 'Escolher fotos'}<input class="sr" type="file" id="arquivo-pub" accept="${id === 'video' ? 'video/*' : 'image/*'}" ${id === 'video' ? '' : 'multiple'}></label>` : ''}</div>
       ${id === 'video' ? (previaPub ? `<div class="post-midia"><video src="${previaPub}" muted playsinline controls></video></div>` : '<p class="vazio">Escolha um vídeo de até 20 MB do seu celular.</p>')
-        : fotosPub.length ? `<ol class="previas">${fotosPub.map((x, i) => `<li><img src="${(x.corte || x).url}" alt="Foto ${i + 1}${x.corte ? ', cortada' : ''}"><span class="carrossel-conta">${i + 1}</span><button type="button" class="previa-tirar" data-tirar-foto="${i}" aria-label="Tirar a foto ${i + 1}">${ic('x')}</button><button type="button" class="previa-tirar previa-cortar" data-cortar-foto="${i}" aria-haspopup="dialog" aria-label="Cortar a foto ${i + 1}">${ic('scissors')}</button></li>`).join('')}</ol><p class="nota-pag">Toque na tesoura para escolher o pedaço que aparece.</p>`
+        : fotosPub.length ? `<ol class="previas">${fotosPub.map((x, i) => `<li><img src="${(x.corte || x).url}" alt="Foto ${i + 1}${x.corte ? ', cortada' : ''}"><span class="carrossel-conta">${i + 1}</span><button type="button" class="previa-tirar" data-tirar-foto="${i}" aria-label="Tirar a foto ${i + 1}">${ic('x')}</button><button type="button" class="previa-tirar previa-cortar" data-cortar-foto="${i}" aria-haspopup="dialog" aria-label="Cortar a foto ${i + 1}">${ic('scissors')}</button></li>`).join('')}</ol><p class="nota-pag">Para cortar de novo, toque na tesoura.</p>`
         : `<p class="vazio">Escolha até ${MAX_FOTOS} fotos do seu celular. Com mais de uma, quem vê passa para o lado.</p>`}
       <p class="nota-pag">Assinante ${NOME_PLANO[U.plano]}: aparece no feed de todo mundo.</p></div></form>`;
 }
@@ -1334,22 +1334,29 @@ folha.addEventListener('click', e => { if (e.target === folha) fecharFolha(); })
 // tipo dá a forma do quadro (app.css, .corte-<tipo>), que é a forma em que a foto aparece depois.
 const quadroDeCorte = (url, tipo, embaixo = '') => `<div class="corte-palco corte-${tipo}"><div class="corte" tabindex="0" role="group" aria-label="Foto no quadro. As setas do teclado movem a foto."><img src="${url}" alt="Foto escolhida" draggable="false"></div>${embaixo}</div>
   <label class="corte-zoom"><span>Arraste a foto e aproxime com dois dedos</span><input type="range" min="1" max="4" step="0.01" value="1" aria-label="Aproximar a foto"></label>`;
-function cortarNaFolha(cheio) {
+function cortarNaFolha(cheio, falhou) {
   // Formato que este navegador não abre: ninguém postaria sem ver o que vai ao ar.
-  $('#folha .corte img').addEventListener('error', () => { fecharFolha(); avisar('Não deu para abrir esta foto. Escolha outra.'); });
+  $('#folha .corte img').addEventListener('error', () => { fecharFolha(); if (falhou) falhou(); else avisar('Não deu para abrir esta foto. Escolha outra.'); });
   return ligarCorte($('#folha .corte'), $('#folha .corte-zoom input'), cheio);
 }
-// usar(area): o que fazer com o pedaço escolhido (null = a pessoa não mexeu).
-function abrirCorte(f, tipo, { titulo, botao, embaixo, usar }) {
+// usar(area): o que fazer com o pedaço escolhido (null = a pessoa não mexeu, ou quis a foto inteira).
+function abrirCorte(f, tipo, { titulo, botao, embaixo, usar, inteira, nota, falhou }) {
+  if (anexo) URL.revokeObjectURL(anexo.url); // a foto de antes na fila: a folha reabriu sem passar pelo 'close'
   const url = URL.createObjectURL(f); anexo = { f, url, usar };
-  abrirFolha(titulo, `${quadroDeCorte(url, tipo, embaixo)}<button type="button" class="btn btn-grande" data-acao="usar-corte">${ic('check')}${botao}</button>`);
-  anexo.corte = cortarNaFolha(true);
+  abrirFolha(titulo, `${nota ? `<p class="folha-txt" role="status">${nota}</p>` : ''}${quadroDeCorte(url, tipo, embaixo)}<div class="corte-bts">${inteira ? '<button type="button" class="btn btn-claro" data-acao="foto-inteira">Foto inteira</button>' : ''}<button type="button" class="btn" data-acao="usar-corte">${ic('check')}${botao}</button></div>`);
+  anexo.corte = cortarNaFolha(true, falhou);
 }
-const cortarFotoDoPost = x => abrirCorte(x.f, 'post', { titulo: 'Cortar a foto', botao: 'Usar assim', usar: async area => {
-  const f = area && await fotoPronta(x.f, 1600, area); if (area && !f) return;
-  if (x.corte) URL.revokeObjectURL(x.corte.url);
-  x.corte = f && { f, url: URL.createObjectURL(f) }; render();
-} });
+// As fotos do post, uma de cada vez: as recém-escolhidas ou a da tesoura. Fechar a folha para por ali, e as que faltam ficam inteiras.
+// nota: o que a pessoa precisa saber; vai dentro da folha, porque o aviso ficaria atrás dela.
+function cortarFotos(fila, nota = '', i = 0) {
+  const x = fila[i], segue = nota => cortarFotos(fila, nota, i + 1);
+  if (!fotosPub.includes(x)) return nota && avisar(nota); // acabou, ou a pessoa já saiu da publicação
+  abrirCorte(x.f, 'post', { titulo: `Cortar a foto${fila.length > 1 ? ` ${i + 1} de ${fila.length}` : ''}`, botao: 'Usar assim', inteira: true, nota, usar: async area => {
+    const f = area && await fotoPronta(x.f, 1600, area); if (area && !f) return;
+    if (x.corte) URL.revokeObjectURL(x.corte.url);
+    x.corte = f && { f, url: URL.createObjectURL(f) }; render(); segue();
+  }, falhou: () => { fotosPub.splice(fotosPub.indexOf(x), 1); soltarFoto(x); render(); segue('Não deu para abrir uma foto, e ela ficou de fora. Escolha outra.'); } });
+}
 // Mostra a capa (ou a foto redonda) como fica no perfil antes de salvar.
 function escolherDoPerfil(f, qual) {
   if (!f.type.startsWith('image/')) return avisar('Escolha uma foto.');
@@ -1574,8 +1581,8 @@ document.addEventListener('click', e => {
   else if (d.desbloquear) umPorVez(() => mudou(sb.from('bloqueios').delete().eq('bloqueado', d.desbloquear), 'Desbloqueado. Vocês voltam a se ver.'));
   else if (d.verFoto) abrirFolha('Foto', `<div class="folha-foto"><img src="${esc(D.midiaUrl.get(d.verFoto) || '')}" alt="Foto da conversa, em tamanho grande"></div>`);
   else if (d.tirarFoto) { const [x] = fotosPub.splice(Number(d.tirarFoto), 1); if (x) soltarFoto(x); render(); }
-  else if (d.cortarFoto) cortarFotoDoPost(fotosPub[d.cortarFoto]);
-  else if (d.acao === 'usar-corte') umPorVez(() => { const a = anexo, area = a.corte.area(); fecharFolha(); return a.usar(area); });
+  else if (d.cortarFoto) cortarFotos([fotosPub[d.cortarFoto]]);
+  else if (d.acao === 'usar-corte' || d.acao === 'foto-inteira') umPorVez(() => { const a = anexo, area = d.acao === 'usar-corte' ? a.corte.area() : null; fecharFolha(); return a.usar(area); });
   else if (d.acao === 'fechar-folha') setTimeout(fecharFolha); // depois do clique: o link do WhatsApp precisa existir até abrir
   else if (d.acao === 'mandar-anexo') umPorVez(mandarAnexo);
   else if (d.acao === 'mais') carregarMais();
@@ -1662,9 +1669,8 @@ document.addEventListener('change', e => {
   if (e.target.id === 'arquivo-pub' && e.target.multiple) { // fotos do post
     const novas = [...e.target.files].filter(f => f.type.startsWith('image/')), cabem = novas.filter(f => f.size <= LIMITE_ARQUIVO).slice(0, MAX_FOTOS - fotosPub.length);
     e.target.value = '';
-    fotosPub.push(...cabem.map(f => ({ f, url: URL.createObjectURL(f) }))); render();
-    if (cabem.length < novas.length) avisar(fotosPub.length >= MAX_FOTOS ? `Cabem até ${MAX_FOTOS} fotos: as outras ficaram de fora.` : 'Foto grande demais ficou de fora: até 20 MB.');
-    return;
+    const fila = cabem.map(f => ({ f, url: URL.createObjectURL(f) })); fotosPub.push(...fila); render();
+    return cortarFotos(fila, cabem.length === novas.length ? '' : fotosPub.length >= MAX_FOTOS ? `Cabem até ${MAX_FOTOS} fotos: as outras ficaram de fora.` : 'Foto grande demais ficou de fora: até 20 MB.');
   }
   if (e.target.id === 'arquivo-capa') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherDoPerfil(f, 'capa'); return; }
   if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherDoPerfil(f, 'foto'); return; }
