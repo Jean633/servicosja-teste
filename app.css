@@ -212,6 +212,7 @@ body:not([data-puxar="puxe"], [data-puxar="solte"]) .puxar { transition: height 
 .so-voce a { font-weight: 700; }
 .post-midia { position: relative; display: block; background: var(--color-paper-2); }
 .post-midia img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; }
+.post-midia .foto-inteira { object-fit: contain; }
 /* gestos na foto (js/gestos.js): dois toques curtem, dois dedos ampliam por cima de tudo e a foto volta ao soltar */
 .post-foto { touch-action: pan-y; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .post-foto .reel-sinal { top: 50%; }
@@ -799,7 +800,7 @@ body[data-tela="reels"] .menu { display: none; }
 @media (hover: hover) and (pointer: fine) { .carrossel-bt { display: grid; } }
 .previas { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xs); margin: 0 0 var(--space-sm); padding: 0; }
 .previas li { position: relative; }
-.previas img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); }
+.previas img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--color-paper-2); border-radius: var(--radius-sm); }
 .previas .carrossel-conta { top: auto; right: auto; left: 6px; bottom: 6px; }
 .previa-tirar { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: radial-gradient(circle, oklch(15% 0.02 262 / 0.75) 14px, transparent 15px); color: var(--color-brand-ink); }
 .previa-tirar .ic { width: 18px; height: 18px; }
@@ -953,13 +954,11 @@ body[data-tela="story"] .menu { display: none; }
 .notif-lembrete { background: var(--color-brand-soft-2); color: var(--color-brand); }
 
 /* ---------- pedidos da parceira, 24/12 à tarde: cortar a foto, story no perfil, quem viu ---------- */
-/* O quadro tem a forma em que a foto aparece depois: story em pé, publicação quadrada, capa deitada, foto de perfil redonda. */
+/* Na capa e na foto de perfil, o quadro tem a forma em que a foto aparece depois. Story e publicação têm corte livre (corte-livre.css). */
 .corte-palco { display: grid; justify-items: center; }
 .corte { position: relative; width: 100%; aspect-ratio: 1; max-height: 50dvh; overflow: hidden; border-radius: var(--radius-md); background: var(--color-paper-2); touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .corte:active { cursor: grabbing; }
 .corte img { position: absolute; top: 50%; left: 50%; max-width: none; transform: translate(-50%, -50%); pointer-events: none; }
-.corte-story .corte { width: auto; height: min(50dvh, 90dvh - 18rem); min-height: 180px; max-height: none; aspect-ratio: 9 / 16; background: var(--color-noite); }
-.corte-post .corte { width: min(100%, 50dvh, 90dvh - 15rem); }
 .corte-foto .corte { width: min(70%, 40dvh); border-radius: 50%; }
 .corte-capa .corte { aspect-ratio: 375 / 170; border-radius: var(--radius-md) var(--radius-md) 0 0; }
 /* embaixo da capa, a foto e o nome no lugar em que o perfil mostra */

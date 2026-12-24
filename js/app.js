@@ -7,6 +7,7 @@ import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVeloci
 import { ligarGestos } from './gestos.js';
 import { ligarStories, cuidarStories } from './stories.js';
 import { ligarCorte } from './corte.js';
+import { ligarCorteLivre } from './corte-livre.js';
 import { procurar, sugestoes } from './busca.js';
 import { estadoDoAviso, ligarAviso, desligarAviso, renovarAviso, avisarNoCelular, ouvirAviso } from './aviso.js';
 
@@ -259,10 +260,12 @@ function comentariosPainel(p) {
       : '<p class="vazio"><a href="#perfil">Entre</a> para comentar.</p>'}</div>`;
 }
 
+// Foto publicada depois do corte livre aparece inteira no feed; as de antes continuam no quadrado. Quem diz é o nome do arquivo (subirMidia).
+const inteira = u => /-inteira\.\w+$/.test(u) ? 'foto-inteira' : '';
 const coracao = () => `<span class="reel-sinal s-curtir" aria-hidden="true">${ic('heart-cheio')}</span>`;
 // Várias fotos: passa para o lado com o dedo; no computador, com as setas.
 const carrossel = p => `<div class="post-midia carrossel" data-fixo><div class="carrossel-trilho" tabindex="0" role="group" aria-label="${p.fotos.length} fotos, passe para o lado">${p.fotos.map((u, i) =>
-    `<div class="post-foto" data-foto="${esc(p.id)}"><img src="${esc(u)}" alt="Foto ${i + 1} de ${p.fotos.length}" loading="lazy" width="900">${coracao()}</div>`).join('')}</div>
+    `<div class="post-foto" data-foto="${esc(p.id)}"><img class="${inteira(u)}" src="${esc(u)}" alt="Foto ${i + 1} de ${p.fotos.length}" loading="lazy" width="900">${coracao()}</div>`).join('')}</div>
   <button type="button" class="carrossel-bt" data-passar="-1" aria-label="Foto anterior" hidden>${ic('chevron-left')}</button><button type="button" class="carrossel-bt" data-passar="1" aria-label="Próxima foto">${ic('chevron-right')}</button>
   <span class="carrossel-conta">1/${p.fotos.length}</span><span class="carrossel-pontos" aria-hidden="true">${p.fotos.map((_, i) => `<i${i ? '' : ' class="agora"'}></i>`).join('')}</span></div>`;
 document.addEventListener('scroll', e => {
@@ -280,7 +283,7 @@ function postCard(p) {
   const linkAutor = meu ? '#perfil' : `#prof/${p.prof}`;
   const midia = !p.midia ? '' : p.tipo === 'video'
     ? `<a class="post-midia midia-video" data-fixo href="#reels/${p.id}" aria-label="Assistir o vídeo de ${esc(autor.nome)} em tela cheia">${midiaHtml(p, 900, '', 'loop data-auto')}<span class="play">${ic('play')}</span><span class="midia-tag">${ic('video')}Vídeo</span></a>`
-    : p.fotos.length ? carrossel(p) : `<div class="post-midia post-foto" data-fixo data-foto="${esc(p.id)}">${midiaHtml(p, 900)}${coracao()}</div>`;
+    : p.fotos.length ? carrossel(p) : `<div class="post-midia post-foto" data-fixo data-foto="${esc(p.id)}">${midiaHtml(p, 900, inteira(p.midia))}${coracao()}</div>`;
   return `<article class="post" id="post-${esc(p.id)}">
     <header class="post-topo"><a href="${linkAutor}" tabindex="-1" aria-hidden="true">${retrato(autor, 48)}</a>
       <div class="post-quem"><a class="post-autor" href="${linkAutor}">${esc(autor.nome)}</a> ${selo(autor)}<small>${esc(autor.oficio)}</small>
@@ -437,7 +440,7 @@ function escolherStory(f) {
   const url = URL.createObjectURL(f), foto = f.type.startsWith('image/'); anexo = { f, url };
   abrirFolha('Seu story', `${foto ? quadroDeCorte(url, 'story') : previaAnexo(f, url)}<p class="folha-txt">Quem tem conta no ServiçosJá vê por 24 horas. Depois some sozinho.</p>
     <button type="button" class="btn btn-grande" data-acao="postar-story">${ic('circle-plus')}Postar story</button>`);
-  if (foto) anexo.corte = cortarNaFolha(false);
+  if (foto) anexo.corte = cortarNaFolha('story');
 }
 async function postarStory() {
   const a = anexo, v = $('#folha video'); if (!a) return;
@@ -1331,20 +1334,21 @@ const fecharFolha = () => { if (folha.open) folha.close(); };
 folha.addEventListener('close', () => { if (folha.open) return; /* o evento chega depois: outra folha já abriu */ folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
 folha.addEventListener('click', e => { if (e.target === folha) fecharFolha(); }); // tocou fora
 // ---------- corte da foto: o mesmo quadro no story, na publicação, na capa e na foto de perfil ----------
-// tipo dá a forma do quadro (app.css, .corte-<tipo>), que é a forma em que a foto aparece depois.
-const quadroDeCorte = (url, tipo, embaixo = '') => `<div class="corte-palco corte-${tipo}"><div class="corte" tabindex="0" role="group" aria-label="Foto no quadro. As setas do teclado movem a foto."><img src="${url}" alt="Foto escolhida" draggable="false"></div>${embaixo}</div>
-  <label class="corte-zoom"><span>Arraste a foto e aproxime com dois dedos</span><input type="range" min="1" max="4" step="0.01" value="1" aria-label="Aproximar a foto"></label>`;
-function cortarNaFolha(cheio, falhou) {
+// Capa e foto de perfil têm forma certa (app.css, .corte-<tipo>): a foto anda atrás do quadro. Story e publicação têm corte livre: a pessoa puxa as bordas.
+const corteEhLivre = tipo => ['story', 'post'].includes(tipo);
+const quadroDeCorte = (url, tipo, embaixo = '') => `<div class="corte-palco corte-${tipo}"><div class="corte" ${corteEhLivre(tipo) ? 'role="group" aria-label="Escolha a área da foto"' : 'tabindex="0" role="group" aria-label="Foto no quadro. As setas do teclado movem a foto."'}><img src="${url}" alt="Foto escolhida" draggable="false"></div>${embaixo}</div>
+  ${corteEhLivre(tipo) ? '<p class="corte-zoom">Puxe os cantos ou as bordas</p>' : '<label class="corte-zoom"><span>Arraste a foto e aproxime com dois dedos</span><input type="range" min="1" max="4" step="0.01" value="1" aria-label="Aproximar a foto"></label>'}`;
+function cortarNaFolha(tipo, falhou) {
   // Formato que este navegador não abre: ninguém postaria sem ver o que vai ao ar.
   $('#folha .corte img').addEventListener('error', () => { fecharFolha(); if (falhou) falhou(); else avisar('Não deu para abrir esta foto. Escolha outra.'); });
-  return ligarCorte($('#folha .corte'), $('#folha .corte-zoom input'), cheio);
+  return corteEhLivre(tipo) ? ligarCorteLivre($('#folha .corte')) : ligarCorte($('#folha .corte'), $('#folha .corte-zoom input'), true);
 }
 // usar(area): o que fazer com o pedaço escolhido (null = a pessoa não mexeu, ou quis a foto inteira).
 function abrirCorte(f, tipo, { titulo, botao, embaixo, usar, inteira, nota, falhou }) {
   if (anexo) URL.revokeObjectURL(anexo.url); // a foto de antes na fila: a folha reabriu sem passar pelo 'close'
   const url = URL.createObjectURL(f); anexo = { f, url, usar };
   abrirFolha(titulo, `${nota ? `<p class="folha-txt" role="status">${nota}</p>` : ''}${quadroDeCorte(url, tipo, embaixo)}<div class="corte-bts">${inteira ? '<button type="button" class="btn btn-claro" data-acao="foto-inteira">Foto inteira</button>' : ''}<button type="button" class="btn" data-acao="usar-corte">${ic('check')}${botao}</button></div>`);
-  anexo.corte = cortarNaFolha(true, falhou);
+  anexo.corte = cortarNaFolha(tipo, falhou);
 }
 // As fotos do post, uma de cada vez: as recém-escolhidas ou a da tesoura. Fechar a folha para por ali, e as que faltam ficam inteiras.
 // nota: o que a pessoa precisa saber; vai dentro da folha, porque o aviso ficaria atrás dela.
@@ -1682,9 +1686,9 @@ document.addEventListener('change', e => {
 });
 
 // Foto ou vídeo para a pasta pública da pessoa (fotos/<id>/); devolve o link ou null (já avisou o erro).
-async function subirMidia(arq) {
+async function subirMidia(arq, marca = '') {
   avisar('Enviando…');
-  const path = `${U.id}/${Date.now()}.${extensao(arq)}`;
+  const path = `${U.id}/${Date.now()}${marca}.${extensao(arq)}`;
   const up = await sb.storage.from('fotos').upload(path, arq, { contentType: arq.type });
   if (up.error) { avisar('Não deu para enviar o arquivo. Confira a internet.'); return null; }
   return { url: sb.storage.from('fotos').getPublicUrl(path).data.publicUrl, video: String(arq.type).startsWith('video/') };
@@ -1801,7 +1805,7 @@ document.addEventListener('submit', e => {
         const video = tipo === 'video', arqs = video ? [arquivoPub].filter(Boolean) : fotosPub.map(x => (x.corte || x).f);
         if (!arqs.length) return avisar(`Escolha ${video ? 'o vídeo' : 'a foto'}.`);
         const urls = []; // uma por vez, na ordem; a foto do celular tem MB e aparece com até 1.600 px
-        for (const a of arqs) { const m = await subirMidia(video ? a : await reduzirFoto(a, 1600).catch(() => a)); if (!m) { apagarFotos(urls); return; } urls.push(m.url); }
+        for (const a of arqs) { const m = await (video ? subirMidia(a) : subirMidia(await reduzirFoto(a, 1600).catch(() => a), '-inteira')); if (!m) { apagarFotos(urls); return; } urls.push(m.url); }
         const { error } = await sb.from('posts').insert({ autor: U.id, texto: t(v.texto), tipo: video ? 'video' : 'foto', midia_url: urls[0], ...(urls.length > 1 && { fotos: urls }) });
         if (error) { apagarFotos(urls); return avisar(traduz(error)); }
         D.listas.delete('feed'); location.hash = '#feed'; await atualizar(); avisar('Publicado no feed.');

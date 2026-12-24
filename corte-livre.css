@@ -1,0 +1,22 @@
+/* O espaço ao redor da foto mantém toda a área de toque das alças acessível. 90dvh é a altura da folha; o resto é o que vem embaixo da foto. */
+.corte.corte-livre { display: flex; align-items: center; justify-content: center; width: min(100%, 50dvh); height: min(50dvh, 90dvh - var(--resto, 15rem)); min-height: 180px; max-height: none; aspect-ratio: auto; overflow: hidden; background: var(--color-noite); cursor: default; }
+.corte-story { --resto: 18rem; }
+.corte-livre-foto { position: relative; flex: none; }
+.corte.corte-livre img { position: absolute; inset: 0; width: 100%; height: 100%; transform: none; }
+.corte-livre-sombra { position: absolute; background: color-mix(in oklch, var(--color-noite) 65%, transparent); pointer-events: none; }
+.corte-livre-sombra.cima { inset: 0 0 auto; height: var(--topo); }
+.corte-livre-sombra.baixo { top: calc(var(--topo) + var(--alt)); right: 0; bottom: 0; left: 0; }
+.corte-livre-sombra.esquerda { top: var(--topo); left: 0; width: var(--esq); height: var(--alt); }
+.corte-livre-sombra.direita { top: var(--topo); right: 0; left: calc(var(--esq) + var(--larg)); height: var(--alt); }
+.corte-livre-quadro { position: absolute; z-index: 1; box-sizing: border-box; border: 2px solid var(--color-brand-ink); touch-action: none; cursor: move; }
+.corte-livre-quadro.arrastando::before, .corte-livre-quadro.arrastando::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
+.corte-livre-quadro.arrastando::before { border-left: 1px solid var(--color-brand-ink); border-right: 1px solid var(--color-brand-ink); left: 33.333%; right: 33.333%; }
+.corte-livre-quadro.arrastando::after { border-top: 1px solid var(--color-brand-ink); border-bottom: 1px solid var(--color-brand-ink); top: 33.333%; bottom: 33.333%; }
+.corte-livre-alca { position: absolute; width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; padding: 0; border: 0; background: transparent; transform: translate(-50%, -50%); touch-action: none; }
+.corte-livre-alca::after { content: ''; display: block; width: 12px; height: 12px; margin: auto; border: 2px solid var(--color-noite); border-radius: 50%; background: var(--color-brand-ink); }
+.corte-livre-alca:focus-visible { outline: 3px solid var(--color-focus); outline-offset: -5px; }
+/* a borda inteira puxa, não só a bolinha do meio; os cantos ficam por cima */
+.alca-c, .alca-b { width: max(44px, 100% - 44px); cursor: ns-resize; } .alca-e, .alca-d { height: max(44px, 100% - 44px); cursor: ew-resize; display: grid; align-items: center; }
+.alca-ce, .alca-bd { z-index: 1; cursor: nwse-resize; } .alca-cd, .alca-be { z-index: 1; cursor: nesw-resize; }
+.alca-ce, .alca-e, .alca-be { left: 0; } .alca-c, .alca-b { left: 50%; } .alca-cd, .alca-d, .alca-bd { left: 100%; }
+.alca-ce, .alca-c, .alca-cd { top: 0; } .alca-e, .alca-d { top: 50%; } .alca-be, .alca-b, .alca-bd { top: 100%; }
